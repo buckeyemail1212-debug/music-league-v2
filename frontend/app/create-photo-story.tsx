@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -204,7 +205,7 @@ export default function CreatePhotoStoryScreen() {
     }
     try {
       const result = await ImagePicker.launchCameraAsync({
-        quality: 0.7,
+        quality: 0.5,
         allowsEditing: false,
         base64: true,
       });
@@ -228,7 +229,7 @@ export default function CreatePhotoStoryScreen() {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'] as any,
-        quality: 0.7,
+        quality: 0.5,
         allowsEditing: false,
         base64: true,
       });
@@ -255,19 +256,15 @@ export default function CreatePhotoStoryScreen() {
     if (!photoUri) return;
     setPosting(true);
     try {
-      // Read base64 from the cropped photoUri (the picker's base64 field
-      // doesn't reliably reflect the allowsEditing crop, but the uri does).
-      const dataUri = await new Promise<string>((resolve, reject) => {
-        fetch(photoUri)
-          .then((r) => r.blob())
-          .then((blob) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result as string);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          })
-          .catch(reject);
-      });
+      // Resize to max 1080px wide and re-encode as JPEG before upload.
+      // Raw iOS photos are 15-20MB; this keeps uploads to a few hundred KB
+      // and avoids the backend/Cloudinary size caps (413 Image too large).
+      const manipulated = await ImageManipulator.manipulateAsync(
+        photoUri,
+        [{ resize: { width: 1080 } }],
+        { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+      );
+      const dataUri = `data:image/jpeg;base64,${manipulated.base64}`;
       const uploadRes = await uploadImage(dataUri);
       const hostedUrl = uploadRes.data.data.url;
       await createStory({
@@ -292,7 +289,8 @@ export default function CreatePhotoStoryScreen() {
       });
       stopPreview();
       router.back();
-    } catch {
+    } catch (e: any) {
+      console.error('[STORY photo]', e?.response?.status, JSON.stringify(e?.response?.data), e?.message);
       setPosting(false);
       Alert.alert("Couldn't post your story", 'Please try again.');
     }
@@ -311,7 +309,16 @@ export default function CreatePhotoStoryScreen() {
           <View style={styles.photoBoxWrap}>
             <Image
               source={{ uri: photoUri }}
-              style={{ width: BOX_WIDTH, height: BOX_HEIGHT }}
+              style={StyleSheet.absoluteFillObject}
+              resizeMode="cover"
+              blurRadius={30}
+            />
+            <View
+              style={[StyleSheet.absoluteFillObject, { backgroundColor: 'rgba(0,0,0,0.25)' }]}
+            />
+            <Image
+              source={{ uri: photoUri }}
+              style={StyleSheet.absoluteFillObject}
               resizeMode="contain"
             />
           </View>

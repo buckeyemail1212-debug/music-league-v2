@@ -74,7 +74,8 @@ export default function CreateStoryScreen() {
       });
       stopPreview();
       router.back();
-    } catch {
+    } catch (e: any) {
+      console.error('[STORY text]', e?.response?.status, JSON.stringify(e?.response?.data), e?.message);
       setPosting(false);
       Alert.alert("Couldn't post your story", 'Please try again.');
     }

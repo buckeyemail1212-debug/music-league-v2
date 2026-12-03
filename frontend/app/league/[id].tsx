@@ -20,7 +20,6 @@ import {
   Image,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as Linking from 'expo-linking';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -448,8 +447,7 @@ export default function LeagueDetailScreen() {
   const handleShareLeagueCode = async () => {
     if (!league) return;
     
-    const deepLink = Linking.createURL(`/join/${league.league_code}`);
-    const message = `Join my Riff league "${league.name}"!\n\nCode: ${league.league_code}\n\nOr click this link: ${deepLink}`;
+    const message = `Join my Riff league "${league.name}"!\n\nCode: ${league.league_code}\n\nEnter this code in the app to join.`;
     
     try {
       await Share.share({

@@ -484,9 +484,18 @@ export default function StoryViewerScreen() {
       <View style={styles.contentArea}>
         {story.photo_url ? (
           <>
+            <Image
+              source={{ uri: story.photo_url }}
+              style={StyleSheet.absoluteFillObject}
+              resizeMode="cover"
+              blurRadius={30}
+            />
+            <View
+              style={[StyleSheet.absoluteFillObject, { backgroundColor: 'rgba(0,0,0,0.25)' }]}
+            />
             <ExpoImage
               source={{ uri: story.photo_url }}
-              style={{ width: PHOTO_BOX_W, height: PHOTO_BOX_H }}
+              style={StyleSheet.absoluteFillObject}
               contentFit="contain"
               transition={150}
               cachePolicy="memory-disk"
