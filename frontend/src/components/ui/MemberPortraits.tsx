@@ -100,9 +100,10 @@ function layoutOvals(n: number, A: number): Oval[] {
 }
 
 /**
- * Pre-start folder artwork: one white square card — identical in size,
- * position, corner radius, inset and shadow to a single album cover — holding
- * up to six tall oval member portraits (thin light-grey outlines). Because the
+ * Pre-start folder artwork: a custom Riff "album cover" — identical in size,
+ * position, white frame, corner radii and shadow to a single album cover —
+ * with a brand-purple interior holding up to six tall oval member portraits
+ * (thin light-grey outlines). Because the
  * card occupies the single-cover slot, the hand-off to album artwork happens
  * in place. The overflow count lives in the folder's avatar stack, not here.
  */
@@ -122,6 +123,8 @@ export default function MemberPortraits({
   const inset = Math.max(4, Math.round(C * CARD_INSET_RATIO));
   const radius = Math.max(8, Math.round(C * CARD_RADIUS_RATIO));
   const A = C - inset * 2;
+  // Same inner corner radius as the album cover images (LayeredArtwork).
+  const innerRadius = Math.max(2, Math.round(radius * 0.35));
   const ovals = layoutOvals(n, A);
 
   return (
@@ -147,7 +150,9 @@ export default function MemberPortraits({
         accessible
         accessibilityLabel={`${members.length} ${members.length === 1 ? 'member' : 'members'}`}
       >
-        <View style={{ width: A, height: A }}>
+        {/* Riff-purple "cover" inside the white frame: a custom album cover
+            made of the league's members. */}
+        <View style={[styles.cover, { width: A, height: A, borderRadius: innerRadius }]}>
           {shown.map((m, i) => (
             <OvalPortrait key={m.id} photo={m.photo} oval={ovals[i]} />
           ))}
@@ -209,6 +214,10 @@ const styles = StyleSheet.create({
   card: {
     position: 'absolute',
     backgroundColor: '#FFFFFF',
+  },
+  cover: {
+    backgroundColor: colors.accent,
+    overflow: 'hidden',
   },
   oval: {
     position: 'absolute',
