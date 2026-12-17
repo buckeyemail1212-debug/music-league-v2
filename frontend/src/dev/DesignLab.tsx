@@ -28,6 +28,7 @@ import { getGlassDiagnostics } from '../components/ui/nativeGlass';
 import { useReduceTransparency } from '../hooks/useReduceTransparency';
 import { haptic } from '../utils/haptics';
 import { BACKDROP, COVERS, FOLDER_STATES, MEMBERS, type MockLeague } from './designLabMocks';
+import { ResultsLabSection } from './ResultsLab';
 import { isEligible, selectFolderArtwork, type ArtworkCandidate, type RoundStatus } from '../utils/folderArtwork';
 
 const GUTTER = layoutTokens.screenGutter;
@@ -70,6 +71,7 @@ export default function DesignLab() {
         showsVerticalScrollIndicator={false}
       >
         <Diagnostics />
+        <ResultsLabSection Section={Section} Segmented={Segmented} Stepper={Stepper} />
         <GlassSection screenW={screenW} />
         <FolderSection screenW={screenW} />
         <PreStartSection screenW={screenW} />
