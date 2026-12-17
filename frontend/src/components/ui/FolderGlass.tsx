@@ -8,12 +8,11 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg';
+import Svg, { ClipPath, Defs, G, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { glass } from '../../theme/glass';
-import { shadows } from '../../theme/shadows';
 import { useReduceTransparency } from '../../hooks/useReduceTransparency';
 import LayeredArtwork, { type ArtworkSource } from './LayeredArtwork';
 import {
@@ -25,20 +24,31 @@ import {
 
 const GRAIN = require('../../../assets/textures/glass-grain.png');
 
+// Front glass white tint over the blur. Lower = more of the artwork shows.
+const FRONT_TINT = 'rgba(255,255,255,0.34)';
+// Shape-following shadow: margin around the panel, downward offset, and the
+// stacked stroke widths that build the soft falloff.
+const SHADOW_PAD = 28;
+const SHADOW_DY = 6;
+const SHADOW_LAYERS = [4, 9, 14, 20, 27, 34];
+const SHADOW_LAYER_OPACITY = 0.024;
+
 export type FolderRenderMode = 'blur' | 'translucent' | 'opaque';
 
 export interface FolderGlassProps {
   /** Fixed composition width. If omitted, fills the parent's width. */
   width?: number;
-  /** Artwork between the rear and front panels (0–3, hero first). */
+  /** Artwork behind the front panel (0–3, most recent first). */
   artwork?: readonly (ArtworkSource | null | undefined)[];
   /** Animate artwork entrance and count changes. Default true. */
   animateArtwork?: boolean;
+  /** With no artwork: empty folder (default) or one branded Riff cover. */
+  emptyVariant?: 'empty' | 'branded';
   /** Proportion overrides (see FOLDER_DEFAULTS). */
   geometry?: Omit<FolderLayoutInput, 'width'>;
   /** Front-panel content; receives the computed layout for text constraints. */
   children?: React.ReactNode | ((layout: FolderLayout) => React.ReactNode);
-  /** iOS blur strength for the front glass. Default 55. */
+  /** iOS blur strength for the front glass. Default 40. */
   intensity?: number;
   /** Film-grain texture on the front glass, as in the reference. Default true. */
   grain?: boolean;
@@ -58,7 +68,7 @@ export function resolveFolderMode(
 
 /**
  * League folder: a frosted, custom-shaped front panel over framed album
- * covers and a small neutral rear panel.
+ * framed album covers. (No rear panel — removed after device review.)
  *
  * The folder is drawn with SVG + a masked BlurView rather than native Liquid
  * Glass: native glass only supports rounded rectangles and stops working when
@@ -68,9 +78,10 @@ export default function FolderGlass({
   width: widthProp,
   artwork = [],
   animateArtwork = true,
+  emptyVariant = 'empty',
   geometry,
   children,
-  intensity = 55,
+  intensity = 40,
   grain = true,
   mode: requestedMode = 'auto',
   style,
@@ -80,6 +91,7 @@ export default function FolderGlass({
   const [measuredW, setMeasuredW] = useState(0);
   const [contentH, setContentH] = useState(0);
   const ids = useSvgIds();
+  const pad = SHADOW_PAD;
   const W = widthProp ?? measuredW;
 
   const L = useMemo(() => (W > 0 ? computeFolderLayout({ width: W, ...geometry }) : null), [W, geometry]);
@@ -103,7 +115,7 @@ export default function FolderGlass({
   const totalH = fr.top + frontH + L.bottomMargin;
   const frontD = folderFrontPath(fr, frontH, L.radius);
   const fill =
-    mode === 'opaque' ? glass.fill.opaque : mode === 'translucent' ? glass.fill.android : 'rgba(255,255,255,0.5)';
+    mode === 'opaque' ? glass.fill.opaque : mode === 'translucent' ? glass.fill.android : FRONT_TINT;
   const content = typeof children === 'function' ? children(L) : children;
 
   return (
@@ -111,29 +123,7 @@ export default function FolderGlass({
       style={[widthProp != null ? { width: W } : { alignSelf: 'stretch' }, { height: totalH }, style]}
       onLayout={onOuterLayout}
     >
-      {/* 1. Rear panel — neutral, mostly hidden; shows as "ears" beside the hero cover. */}
-      <View
-        pointerEvents="none"
-        style={[
-          styles.abs,
-          {
-            left: L.back.left,
-            top: L.back.top,
-            width: L.back.width,
-            height: fr.top + frontH * 0.6 - L.back.top,
-            borderRadius: L.radius,
-            boxShadow: [...shadows.sm],
-          },
-        ]}
-      >
-        <LinearGradient
-          colors={mode === 'opaque' ? ['#ECECEF', '#E2E2E6'] : ['rgba(226,226,231,0.92)', 'rgba(214,214,220,0.86)']}
-          style={[StyleSheet.absoluteFill, { borderRadius: L.radius }]}
-        />
-        <View style={[StyleSheet.absoluteFill, styles.rearEdge, { borderRadius: L.radius }]} />
-      </View>
-
-      {/* 2. Artwork between the panels. */}
+      {/* 1. Artwork behind the front panel. */}
       <LayeredArtwork
         sources={artwork}
         coverSize={L.coverSize}
@@ -145,20 +135,49 @@ export default function FolderGlass({
         height={totalH}
         top={L.topMargin}
         animated={animateArtwork}
+        emptyBehavior={emptyVariant === 'branded' ? 'branded' : 'hidden'}
         style={styles.artwork}
       />
 
-      {/* 3. Front panel. */}
-      <View style={[styles.abs, { left: fr.left, top: fr.top, width: fr.width, height: frontH }]}>
-        {/* Soft shadow under the lower body of the panel. */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.abs,
-            { left: 0, right: 0, top: fr.tabDrop, bottom: 0, borderRadius: L.radius, boxShadow: [...shadows.md] },
-          ]}
-        />
+      {/* 2. Front panel shadow. Drawn in SVG along the panel's own outline
+          and clipped (even-odd) to the area OUTSIDE the panel, so nothing
+          darkens the glass from beneath — the panel stays one continuous
+          surface. Soft falloff comes from stacked, widening strokes. */}
+      <Svg
+        pointerEvents="none"
+        width={fr.width + pad * 2}
+        height={frontH + pad * 2}
+        style={[styles.abs, { left: fr.left - pad, top: fr.top - pad }]}
+      >
+        <Defs>
+          <ClipPath id={ids.clip}>
+            <Path
+              d={`M ${-pad} ${-pad} H ${fr.width + pad} V ${frontH + pad} H ${-pad} Z ${frontD}`}
+              clipRule="evenodd"
+            />
+          </ClipPath>
+        </Defs>
+        <G transform={`translate(${pad}, ${pad})`}>
+          <G clipPath={`url(#${ids.clip})`}>
+            {SHADOW_LAYERS.map((w) => (
+              <Path
+                key={w}
+                d={frontD}
+                transform={`translate(0, ${SHADOW_DY})`}
+                fill="none"
+                stroke="#000"
+                strokeOpacity={SHADOW_LAYER_OPACITY}
+                strokeWidth={w}
+                strokeLinejoin="round"
+              />
+            ))}
+            <Path d={frontD} transform="translate(0, 1)" fill="none" stroke="#000" strokeOpacity={0.05} strokeWidth={2} />
+          </G>
+        </G>
+      </Svg>
 
+      {/* 3. Front panel: one masked layer stack, no internal boundaries. */}
+      <View style={[styles.abs, { left: fr.left, top: fr.top, width: fr.width, height: frontH }]}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {mode === 'blur' ? (
             <MaskedView
@@ -226,7 +245,7 @@ export default function FolderGlass({
 // that aren't safe inside url(#…).
 function useSvgIds() {
   const raw = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  return { edge: `folderEdge${raw}` };
+  return { edge: `folderEdge${raw}`, clip: `folderShadow${raw}` };
 }
 
 const styles = StyleSheet.create({
@@ -237,10 +256,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
-  },
-  rearEdge: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.8)',
   },
   sheen: {
     position: 'absolute',

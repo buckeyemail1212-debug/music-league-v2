@@ -4,11 +4,10 @@
 // Design Lab without touching the components.
 //
 // Composition (back → front):
-//   rear panel   small neutral rounded rect, visible as "ears" beside the
-//                centre cover
 //   artwork      up to three framed covers; sides rotated outward and lower
 //   front panel  frosted; raised upper-left section that eases down an
 //                S-curve slope to a lower upper-right section
+// (The rear panel was removed after iPhone review.)
 
 export interface FolderLayoutInput {
   /** Total width available to the composition (e.g. screen width − gutters). */
@@ -33,6 +32,11 @@ export interface FolderLayoutInput {
   tabDropRatio?: number;
   /** Where the front panel's raised top sits, below the cover top (× cover size). */
   frontTopRatio?: number;
+  /**
+   * How far (pt) side covers may extend past `width` on each side, into the
+   * screen gutters. Keep below the gutter so artwork never leaves the screen.
+   */
+  edgeBleed?: number;
 }
 
 export interface FolderLayout {
@@ -44,7 +48,6 @@ export interface FolderLayout {
   sideDrop: number;
   sideRotation: number;
   radius: number;
-  back: { left: number; top: number; width: number };
   front: {
     left: number;
     top: number;
@@ -59,19 +62,18 @@ export interface FolderLayout {
 }
 
 export const FOLDER_DEFAULTS: Required<Omit<FolderLayoutInput, 'width'>> = {
-  frontWidthRatio: 0.86,
+  frontWidthRatio: 0.8,
   coverRatio: 0.64,
-  sideRotation: 20,
+  sideRotation: 25,
   sideScale: 0.94,
-  sideDropRatio: 0.2,
-  sideSpreadRatio: 0.7,
-  slopeStartRatio: 0.52,
-  slopeEndRatio: 0.72,
+  sideDropRatio: 0.14,
+  sideSpreadRatio: 0.8,
+  slopeStartRatio: 0.56,
+  slopeEndRatio: 0.76,
   tabDropRatio: 0.27,
-  frontTopRatio: 0.55,
+  frontTopRatio: 0.6,
+  edgeBleed: 14,
 };
-
-const EDGE_MARGIN = 6;
 
 /** Half the bounding-box width of a square of side `s` rotated by `deg`. */
 export function rotatedHalfExtent(s: number, deg: number): number {
@@ -88,12 +90,11 @@ export function computeFolderLayout(input: FolderLayoutInput): FolderLayout {
   const topMargin = 12;
 
   // Spread the side covers as far as the reference does, but never past the
-  // screen edge once rotated.
-  const maxOffset = W / 2 - EDGE_MARGIN - rotatedHalfExtent(sideSize, o.sideRotation);
+  // allowed bleed into the gutters once rotated.
+  const maxOffset = W / 2 + o.edgeBleed - rotatedHalfExtent(sideSize, o.sideRotation);
   const sideOffset = Math.max(0, Math.min(C * o.sideSpreadRatio, maxOffset));
 
   const radius = Math.round(Math.min(22, Math.max(14, F * 0.055)));
-  const backWidth = Math.round(F * 0.9);
   const tabDrop = Math.round(C * o.tabDropRatio);
 
   return {
@@ -105,7 +106,6 @@ export function computeFolderLayout(input: FolderLayoutInput): FolderLayout {
     sideDrop: Math.round(C * o.sideDropRatio),
     sideRotation: o.sideRotation,
     radius,
-    back: { left: (W - backWidth) / 2, top: topMargin + Math.round(C * 0.1), width: backWidth },
     front: {
       left: (W - F) / 2,
       top: topMargin + Math.round(C * o.frontTopRatio),
@@ -113,8 +113,8 @@ export function computeFolderLayout(input: FolderLayoutInput): FolderLayout {
       slopeStart: Math.round(F * o.slopeStartRatio),
       slopeEnd: Math.round(F * o.slopeEndRatio),
       tabDrop,
-      // Enough room below the step for theme, round and standing rows.
-      minHeight: Math.round(tabDrop + C * 0.78),
+      // Floor only; the panel grows to fit its content (no forced whitespace).
+      minHeight: Math.round(tabDrop + C * 0.5),
     },
     bottomMargin: 16,
   };

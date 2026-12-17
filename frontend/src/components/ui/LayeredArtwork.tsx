@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   FadeOut,
@@ -45,8 +46,11 @@ export interface LayeredArtworkProps {
   shadow?: ShadowLevel;
   /** Entrance + count-change animations. Default true. Reduce Motion disables. */
   animated?: boolean;
-  /** What to render with no artwork. Default: nothing. */
-  emptyBehavior?: 'hidden' | 'placeholder';
+  /**
+   * With no artwork: render nothing ('hidden', default) or one branded Riff
+   * cover ('branded'). The branded cover is never shown alongside real art.
+   */
+  emptyBehavior?: 'hidden' | 'branded';
   style?: StyleProp<ViewStyle>;
 }
 
@@ -96,21 +100,14 @@ export default function LayeredArtwork({
   const W = width ?? Math.max(C, naturalW);
   const H = height ?? Math.ceil(top + drop + S + C * 0.15);
 
-  if (n === 0) {
-    if (emptyBehavior === 'hidden') return <View style={[{ width: W, height: H }, style]} pointerEvents="none" />;
-    return (
-      <View style={[{ width: W, height: H }, style]} pointerEvents="none">
-        <View style={[styles.placeholder, { width: C, height: C, borderRadius: outerR, left: (W - C) / 2, top }]}>
-          <Ionicons name="musical-notes" size={C * 0.22} color={colors.textTertiary} />
-        </View>
-      </View>
-    );
+  if (n === 0 && emptyBehavior === 'hidden') {
+    return <View style={[{ width: W, height: H }, style]} pointerEvents="none" />;
   }
 
   const cx = W / 2;
   const cyHero = top + C / 2;
   const targets: Target[] =
-    n === 1
+    n <= 1
       ? [{ cx, cy: cyHero, rot: 0, scale: 1, z: 3 }]
       : n === 2
         ? [
@@ -125,6 +122,19 @@ export default function LayeredArtwork({
 
   return (
     <View style={[{ width: W, height: H }, style]} pointerEvents="none">
+      {n === 0 && (
+        <Cover
+          key="riff-branded-placeholder"
+          source={null}
+          size={C}
+          target={targets[0]}
+          frame={frameW}
+          radius={outerR}
+          shadow={shadow}
+          animate={animated && !reduceMotion}
+          delay={0}
+        />
+      )}
       {items.map((item, i) => (
         <Cover
           key={item.key}
@@ -166,7 +176,8 @@ function Cover({
   animate,
   delay,
 }: {
-  source: ArtworkSource;
+  /** null renders the branded Riff placeholder. */
+  source: ArtworkSource | null;
   size: number;
   target: Target;
   frame: number;
@@ -242,7 +253,9 @@ function Cover({
         aStyle,
       ]}
     >
-      {failed ? (
+      {source === null ? (
+        <BrandedCover size={size} radius={inner} />
+      ) : failed ? (
         <View style={[styles.missing, { borderRadius: inner }]}>
           <Ionicons name="musical-notes" size={size * 0.2} color={colors.textTertiary} />
         </View>
@@ -260,7 +273,52 @@ function Cover({
   );
 }
 
+/** Riff-branded placeholder cover: purple, wordmark, "Waiting for the music." */
+function BrandedCover({ size, radius }: { size: number; radius: number }) {
+  return (
+    <View
+      style={[styles.branded, { borderRadius: radius }]}
+      accessible
+      accessibilityLabel="Riff. Waiting for the music."
+    >
+      <LinearGradient
+        colors={['#8B5CF6', colors.accent, '#5B21B6']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      {/* Same wordmark treatment as the existing login brand (800 weight,
+          tight tracking), in white on the purple cover. */}
+      <Text
+        style={[styles.brandWordmark, { fontSize: Math.round(size * 0.22), letterSpacing: -size * 0.008 }]}
+        allowFontScaling={false}
+      >
+        Riff
+      </Text>
+      <Text style={[styles.brandLine, { fontSize: Math.max(10, Math.round(size * 0.068)) }]} allowFontScaling={false}>
+        Waiting for the music.
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  branded: {
+    flex: 1,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
+  },
+  brandWordmark: {
+    color: colors.onAccent,
+    fontWeight: '800',
+  },
+  brandLine: {
+    marginTop: 4,
+    color: colors.onMediaDim,
+    fontWeight: '600',
+  },
   cover: {
     position: 'absolute',
     left: 0,
@@ -273,12 +331,6 @@ const styles = StyleSheet.create({
   missing: {
     flex: 1,
     backgroundColor: colors.surface3,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeholder: {
-    position: 'absolute',
-    backgroundColor: colors.surface2,
     alignItems: 'center',
     justifyContent: 'center',
   },

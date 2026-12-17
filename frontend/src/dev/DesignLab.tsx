@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
@@ -28,8 +28,11 @@ import { getGlassDiagnostics } from '../components/ui/nativeGlass';
 import { useReduceTransparency } from '../hooks/useReduceTransparency';
 import { haptic } from '../utils/haptics';
 import { BACKDROP, COVERS, FOLDER_STATES, MEMBERS, type MockLeague } from './designLabMocks';
+import { isEligible, selectFolderArtwork, type ArtworkCandidate, type RoundStatus } from './artworkSelection';
 
 const GUTTER = layoutTokens.screenGutter;
+
+type EmptyVariant = 'empty' | 'branded';
 
 const MODE_LABEL: Record<GlassMode, string> = {
   native: 'NATIVE LIQUID GLASS',
@@ -45,12 +48,12 @@ export default function DesignLab() {
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
+  // The header sits in a top-edge SafeAreaView OUTSIDE the ScrollView, so it
+  // is always below the status bar / Dynamic Island and never scrolls away;
+  // content scrolls underneath the opaque header, not under the status bar.
   return (
     <View style={styles.screen}>
-      <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 60 }}
-        showsVerticalScrollIndicator={false}
-      >
+      <SafeAreaView edges={['top']} style={styles.headerSafe}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.devTag}>DEVELOPMENT ONLY · MOCK DATA</Text>
@@ -60,10 +63,18 @@ export default function DesignLab() {
             <Ionicons name="close" size={22} color={colors.textPrimary} />
           </Pressable>
         </View>
-
+      </SafeAreaView>
+      <ScrollView
+        style={styles.body}
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 60 }}
+        showsVerticalScrollIndicator={false}
+      >
         <Diagnostics />
         <GlassSection screenW={screenW} />
         <FolderSection screenW={screenW} />
+        <EmptyStateSection screenW={screenW} />
+        <PersistenceSection screenW={screenW} />
         <MotionSection screenW={screenW} />
       </ScrollView>
     </View>
@@ -205,6 +216,7 @@ function FolderSection({ screenW }: { screenW: number }) {
   const [rotation, setRotation] = useState(FOLDER_DEFAULTS.sideRotation);
   const [tabDrop, setTabDrop] = useState(FOLDER_DEFAULTS.tabDropRatio);
   const [coverRatio, setCoverRatio] = useState(FOLDER_DEFAULTS.coverRatio);
+  const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('empty');
 
   const deviceW = preset ?? screenW;
   const W = deviceW - GUTTER * 2;
@@ -225,6 +237,11 @@ function FolderSection({ screenW }: { screenW: number }) {
         value={['auto', 'blur', 'translucent', 'opaque'].indexOf(mode)}
         onChange={(i) => setMode((['auto', 'blur', 'translucent', 'opaque'] as const)[i])}
       />
+      <Segmented
+        options={['Empty: A · no artwork', 'Empty: B · branded']}
+        value={emptyVariant === 'empty' ? 0 : 1}
+        onChange={(i) => setEmptyVariant(i === 0 ? 'empty' : 'branded')}
+      />
       <Stepper label="Side rotation" value={`${rotation}°`} onDec={() => setRotation(Math.max(8, rotation - 2))} onInc={() => setRotation(Math.min(30, rotation + 2))} />
       <Stepper label="Front step" value={tabDrop.toFixed(2)} onDec={() => setTabDrop(Math.max(0.12, +(tabDrop - 0.03).toFixed(2)))} onInc={() => setTabDrop(Math.min(0.45, +(tabDrop + 0.03).toFixed(2)))} />
       <Stepper label="Cover size" value={coverRatio.toFixed(2)} onDec={() => setCoverRatio(Math.max(0.5, +(coverRatio - 0.02).toFixed(2)))} onInc={() => setCoverRatio(Math.min(0.78, +(coverRatio + 0.02).toFixed(2)))} />
@@ -236,7 +253,16 @@ function FolderSection({ screenW }: { screenW: number }) {
       <ScrollView horizontal scrollEnabled={deviceW > screenW} showsHorizontalScrollIndicator={false}>
         <View style={{ width: Math.max(deviceW, screenW), paddingHorizontal: GUTTER }}>
           {FOLDER_STATES.map((lg) => (
-            <FolderExample key={lg.key} lg={lg} width={W} pillW={pillW} geometry={geometry} mode={mode} pillMode={pillMode} />
+            <FolderExample
+              key={lg.key}
+              lg={lg}
+              width={W}
+              pillW={pillW}
+              geometry={geometry}
+              mode={mode}
+              pillMode={pillMode}
+              emptyVariant={emptyVariant}
+            />
           ))}
         </View>
       </ScrollView>
@@ -251,6 +277,7 @@ function FolderExample({
   geometry,
   mode,
   pillMode,
+  emptyVariant,
 }: {
   lg: MockLeague;
   width: number;
@@ -258,6 +285,7 @@ function FolderExample({
   geometry: object;
   mode: 'auto' | FolderRenderMode;
   pillMode: GlassSurfaceProps['mode'];
+  emptyVariant: EmptyVariant;
 }) {
   return (
     <View style={styles.folderBlock}>
@@ -273,6 +301,7 @@ function FolderExample({
           members={lg.members}
           memberCount={lg.memberCount}
           artwork={lg.artwork}
+          emptyVariant={emptyVariant}
           geometry={geometry}
           mode={mode}
         />
@@ -286,6 +315,156 @@ function FolderExample({
         mode={pillMode}
       />
     </View>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Empty state A / B                                                    */
+/* ------------------------------------------------------------------ */
+
+function EmptyStateSection({ screenW }: { screenW: number }) {
+  const W = screenW - GUTTER * 2;
+  const L = computeFolderLayout({ width: W });
+  const pillW = Math.min(W, Math.round(L.front.width * 1.08));
+  const lg = FOLDER_STATES[0];
+  return (
+    <Section title="Empty league: A vs B">
+      {(['empty', 'branded'] as const).map((v) => (
+        <View key={v} style={styles.folderBlock}>
+          <Text style={styles.caption}>
+            {v === 'empty' ? 'A · Completely empty folder' : 'B · Branded Riff cover — "Waiting for the music."'}
+          </Text>
+          <LeagueFolder
+            width={W}
+            name={lg.name}
+            statusLabel={lg.statusLabel}
+            theme={lg.theme}
+            roundLabel={lg.roundLabel}
+            standingLabel={lg.standingLabel}
+            members={lg.members}
+            artwork={[]}
+            emptyVariant={v}
+            style={{ marginHorizontal: GUTTER }}
+          />
+          <LeagueProgressPill width={pillW} placeLabel="" progress={0} points={0} />
+        </View>
+      ))}
+      <Text style={styles.note}>
+        The branded cover uses the same frame and size as a real album cover and is only ever shown when there
+        are no eligible submissions; it leaves as soon as real artwork arrives.
+      </Text>
+    </Section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Artwork persistence across rounds (mock)                             */
+/* ------------------------------------------------------------------ */
+
+interface SimState {
+  round: number;
+  status: RoundStatus;
+  subs: ArtworkCandidate<number>[];
+  nextCover: number;
+  clock: number;
+}
+
+const SIM_START: SimState = { round: 1, status: 'submission', subs: [], nextCover: 0, clock: 0 };
+const TOTAL_ROUNDS = 8;
+
+function PersistenceSection({ screenW }: { screenW: number }) {
+  const [sim, setSim] = useState<SimState>(SIM_START);
+  const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('empty');
+  const W = screenW - GUTTER * 2;
+
+  // Candidates carry their round's *current* status, so advancing the round
+  // re-evaluates eligibility exactly as live data would.
+  const candidates = sim.subs.map((c) => ({
+    ...c,
+    roundStatus: c.roundNumber === sim.round ? sim.status : ('completed' as RoundStatus),
+  }));
+  const artwork = selectFolderArtwork(candidates);
+  const eligibleCount = candidates.filter(isEligible).length;
+  const hiddenNow = candidates.filter((c) => !isEligible(c)).length;
+
+  const submit = () =>
+    setSim((s) => {
+      if (s.status !== 'submission') return s;
+      const sub: ArtworkCandidate<number> = {
+        id: `sub-${s.clock}`,
+        roundNumber: s.round,
+        roundStatus: s.status,
+        submittedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, s.clock)).toISOString(),
+        cover: COVERS[s.nextCover % COVERS.length],
+      };
+      return { ...s, subs: [...s.subs, sub], nextCover: s.nextCover + 1, clock: s.clock + 1 };
+    });
+
+  const advance = () =>
+    setSim((s) => {
+      if (s.status === 'submission') return { ...s, status: 'voting' };
+      if (s.status === 'voting') return { ...s, status: 'completed' };
+      if (s.round >= TOTAL_ROUNDS) return s;
+      return { ...s, round: s.round + 1, status: 'submission' };
+    });
+
+  const advanceLabel =
+    sim.status === 'submission'
+      ? 'Open voting'
+      : sim.status === 'voting'
+        ? 'Complete round'
+        : sim.round >= TOTAL_ROUNDS
+          ? 'League finished'
+          : `Start round ${sim.round + 1}`;
+
+  return (
+    <Section title="Artwork persistence (mock)">
+      <Text style={styles.note}>
+        Shows the 3 most recent eligible submissions across the league. Songs become eligible when their round
+        opens voting (anonymous) — never during the submission phase. A new round keeps the existing artwork.
+      </Text>
+      <View style={styles.simStatus}>
+        <Text style={styles.simStatusText}>
+          Round {sim.round} of {TOTAL_ROUNDS} · {sim.status}
+        </Text>
+        <Text style={styles.sampleMode}>
+          {eligibleCount} eligible · {hiddenNow} hidden (submission phase) · showing {artwork.length}
+        </Text>
+      </View>
+      <View style={styles.simControls}>
+        <Pressable
+          onPress={submit}
+          disabled={sim.status !== 'submission'}
+          style={[styles.simBtn, sim.status !== 'submission' && styles.simBtnOff]}
+        >
+          <Text style={styles.simBtnText}>+ New submission</Text>
+        </Pressable>
+        <Pressable onPress={advance} style={[styles.simBtn, styles.simBtnPrimary]}>
+          <Text style={[styles.simBtnText, { color: colors.onAccent }]}>{advanceLabel}</Text>
+        </Pressable>
+        <Pressable onPress={() => setSim(SIM_START)} style={styles.simBtn}>
+          <Text style={styles.simBtnText}>Reset</Text>
+        </Pressable>
+      </View>
+      <Segmented
+        options={['Empty: A', 'Empty: B']}
+        value={emptyVariant === 'empty' ? 0 : 1}
+        onChange={(i) => setEmptyVariant(i === 0 ? 'empty' : 'branded')}
+      />
+      <LeagueFolder
+        width={W}
+        name="Persistence Preview"
+        statusLabel={sim.status === 'submission' ? 'Submission open' : sim.status === 'voting' ? 'Voting open' : 'Round complete'}
+        theme={`Mock theme for round ${sim.round}`}
+        roundLabel={`Round ${sim.round} of ${TOTAL_ROUNDS}`}
+        standingLabel={`${sim.subs.length} total submissions`}
+        members={MEMBERS.slice(0, 4)}
+        memberCount={6}
+        artwork={artwork}
+        emptyVariant={emptyVariant}
+        style={{ marginHorizontal: GUTTER }}
+      />
+    </Section>
   );
 }
 
@@ -415,7 +594,14 @@ function Stepper({ label, value, onDec, onInc }: { label: string; value: string;
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, marginBottom: 8 },
+  headerSafe: {
+    backgroundColor: colors.bg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    zIndex: 10,
+  },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 10 },
+  body: { flex: 1 },
   devTag: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: colors.accent },
   title: { fontSize: 30, fontWeight: '800', letterSpacing: -0.8, color: colors.textPrimary },
   closeBtn: {
@@ -531,4 +717,11 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   replayText: { fontSize: 13, fontWeight: '700', color: colors.accent },
+  simStatus: { marginHorizontal: GUTTER, marginTop: 10, marginBottom: 8 },
+  simStatusText: { fontSize: 15, fontWeight: '700', color: colors.textPrimary, textTransform: 'capitalize' },
+  simControls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginHorizontal: GUTTER, marginBottom: 10 },
+  simBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: colors.surface2 },
+  simBtnPrimary: { backgroundColor: colors.accent },
+  simBtnOff: { opacity: 0.4 },
+  simBtnText: { fontSize: 13, fontWeight: '700', color: colors.textPrimary },
 });
