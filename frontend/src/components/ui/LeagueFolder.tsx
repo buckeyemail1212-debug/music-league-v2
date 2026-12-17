@@ -29,6 +29,8 @@ export interface LeagueFolderProps {
   geometry?: FolderGlassProps['geometry'];
   mode?: FolderGlassProps['mode'];
   animateArtwork?: boolean;
+  /** Design Lab diagnostics only. */
+  debugLayers?: FolderGlassProps['debugLayers'];
   style?: StyleProp<ViewStyle>;
 }
 
@@ -48,6 +50,7 @@ export default function LeagueFolder({
   geometry,
   mode,
   animateArtwork,
+  debugLayers,
   style,
 }: LeagueFolderProps) {
   return (
@@ -58,6 +61,7 @@ export default function LeagueFolder({
       geometry={geometry}
       mode={mode}
       animateArtwork={animateArtwork}
+      debugLayers={debugLayers}
       style={style}
     >
       {(L) => (

@@ -20,7 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 import { layout as layoutTokens } from '../theme/spacing';
 import GlassSurface, { useGlassMode, type GlassMode, type GlassSurfaceProps } from '../components/ui/GlassSurface';
-import { resolveFolderMode, type FolderRenderMode } from '../components/ui/FolderGlass';
+import { resolveFolderMode, type FolderDebugLayers, type FolderRenderMode } from '../components/ui/FolderGlass';
 import LeagueFolder, { LeagueProgressPill } from '../components/ui/LeagueFolder';
 import PressableScale from '../components/ui/PressableScale';
 import { computeFolderLayout, FOLDER_DEFAULTS } from '../components/ui/folderGeometry';
@@ -217,6 +217,7 @@ function FolderSection({ screenW }: { screenW: number }) {
   const [tabDrop, setTabDrop] = useState(FOLDER_DEFAULTS.tabDropRatio);
   const [coverRatio, setCoverRatio] = useState(FOLDER_DEFAULTS.coverRatio);
   const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('empty');
+  const [layers, setLayers] = useState<FolderDebugLayers>({ blur: true, tint: true, sheen: true, edge: true });
 
   const deviceW = preset ?? screenW;
   const W = deviceW - GUTTER * 2;
@@ -242,6 +243,19 @@ function FolderSection({ screenW }: { screenW: number }) {
         value={emptyVariant === 'empty' ? 0 : 1}
         onChange={(i) => setEmptyVariant(i === 0 ? 'empty' : 'branded')}
       />
+      <Text style={styles.caption}>Layer isolation (front glass)</Text>
+      <View style={styles.layerRow}>
+        {(Object.keys(layers) as (keyof FolderDebugLayers)[]).map((k) => (
+          <View key={k} style={styles.layerToggle}>
+            <Text style={styles.rowK}>{k}</Text>
+            <Switch
+              value={layers[k]}
+              onValueChange={(v) => setLayers((l) => ({ ...l, [k]: v }))}
+              trackColor={{ true: colors.accent }}
+            />
+          </View>
+        ))}
+      </View>
       <Stepper label="Side rotation" value={`${rotation}°`} onDec={() => setRotation(Math.max(8, rotation - 2))} onInc={() => setRotation(Math.min(30, rotation + 2))} />
       <Stepper label="Front step" value={tabDrop.toFixed(2)} onDec={() => setTabDrop(Math.max(0.12, +(tabDrop - 0.03).toFixed(2)))} onInc={() => setTabDrop(Math.min(0.45, +(tabDrop + 0.03).toFixed(2)))} />
       <Stepper label="Cover size" value={coverRatio.toFixed(2)} onDec={() => setCoverRatio(Math.max(0.5, +(coverRatio - 0.02).toFixed(2)))} onInc={() => setCoverRatio(Math.min(0.78, +(coverRatio + 0.02).toFixed(2)))} />
@@ -262,6 +276,7 @@ function FolderSection({ screenW }: { screenW: number }) {
               mode={mode}
               pillMode={pillMode}
               emptyVariant={emptyVariant}
+              debugLayers={layers}
             />
           ))}
         </View>
@@ -278,6 +293,7 @@ function FolderExample({
   mode,
   pillMode,
   emptyVariant,
+  debugLayers,
 }: {
   lg: MockLeague;
   width: number;
@@ -286,6 +302,7 @@ function FolderExample({
   mode: 'auto' | FolderRenderMode;
   pillMode: GlassSurfaceProps['mode'];
   emptyVariant: EmptyVariant;
+  debugLayers: FolderDebugLayers;
 }) {
   return (
     <View style={styles.folderBlock}>
@@ -302,6 +319,7 @@ function FolderExample({
           memberCount={lg.memberCount}
           artwork={lg.artwork}
           emptyVariant={emptyVariant}
+          debugLayers={debugLayers}
           geometry={geometry}
           mode={mode}
         />
@@ -717,6 +735,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   replayText: { fontSize: 13, fontWeight: '700', color: colors.accent },
+  layerRow: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: GUTTER, gap: 6, marginBottom: 6 },
+  layerToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, width: '47%' },
   simStatus: { marginHorizontal: GUTTER, marginTop: 10, marginBottom: 8 },
   simStatusText: { fontSize: 15, fontWeight: '700', color: colors.textPrimary, textTransform: 'capitalize' },
   simControls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginHorizontal: GUTTER, marginBottom: 10 },
