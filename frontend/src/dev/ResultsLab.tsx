@@ -204,8 +204,9 @@ const STEPPERS: Num[] = [
   { key: 'glowOpacity', label: 'Glow intensity', step: 0.04, min: 0, max: 0.8 },
   { key: 'glowSpread', label: 'Glow spread', step: 0.03, min: 0.06, max: 0.45 },
   { key: 'blurIntensity', label: 'Top blur intensity', step: 4, min: 0, max: 80, fmt: (v) => String(v) },
-  { key: 'blurFade', label: 'Top blur fade', step: 4, min: 0, max: 60, fmt: (v) => `${v}pt` },
+  { key: 'blurFade', label: 'Top blur fade', step: 2, min: 0, max: 40, fmt: (v) => `${v}pt` },
   { key: 'blurWhite', label: 'Top blur whiteness', step: 0.04, min: 0, max: 1 },
+  { key: 'blurExtent', label: 'Top blur ends (× safe area)', step: 0.04, min: 0.4, max: 1 },
   { key: 'textGap', label: 'Glow → rank gap', step: 2, min: 0, max: 40, fmt: (v) => `${v}pt` },
   { key: 'animSlowdown', label: 'Animation time', step: 0.25, min: 0.5, max: 4, fmt: (v) => `${v}×` },
 ];

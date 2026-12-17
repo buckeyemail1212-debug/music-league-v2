@@ -6,8 +6,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useGlassMode } from './GlassSurface';
 
 /**
- * Stationary frosted strip behind the status bar / top safe area, for pages
- * whose content (including their header) scrolls underneath it.
+ * Stationary, very light frosted strip behind the status bar, ending just
+ * below the Dynamic Island / notch, for pages whose content (including their
+ * header) scrolls underneath it. Over the white page it is invisible; it
+ * only shows as a soft frost when content passes beneath.
  *
  * One BlurView and one mask — nothing else blurs. The mask is opaque across
  * the safe area and then fades out along a smooth ease curve over `fade`
@@ -22,22 +24,29 @@ import { useGlassMode } from './GlassSurface';
  */
 export default function TopSafeAreaBlur({
   topInset,
-  intensity = 18,
-  fade = 18,
-  whiteness = 0.72,
+  intensity = 10,
+  fade = 14,
+  whiteness = 0.3,
+  extent = 0.84,
 }: {
   topInset: number;
   intensity?: number;
-  /** Fade distance below the safe area, in points. */
+  /** Length of the fade-out at the bottom of the strip, in points. */
   fade?: number;
+  /**
+   * Where the strip ends, as a fraction of the top safe area. 0.84 ends just
+   * below the Dynamic Island (island bottom ≈ 48pt of a 59pt inset) and just
+   * below the notch on notched iPhones — never past the safe area.
+   */
+  extent?: number;
   /** Translucent white wash inside the same mask (0–1). Keeps the strip light over dark content. */
   whiteness?: number;
 }) {
   const mode = useGlassMode('auto');
-  const H = Math.max(1, topInset + fade);
-  const solid = topInset / H;
+  const H = Math.max(1, Math.round(topInset * extent));
+  const solid = Math.max(0, (H - fade) / H);
 
-  // Smooth ease-in-out from opaque (end of the safe area) to transparent.
+  // Smooth ease-in-out to transparent over the last `fade` points.
   const STEPS = 8;
   const locations: number[] = [0];
   const alphas: number[] = [1];
@@ -68,7 +77,7 @@ export default function TopSafeAreaBlur({
     );
   }
 
-  const peak = mode === 'opaque' ? 1 : 0.94;
+  const peak = mode === 'opaque' ? 1 : 0.85;
   return (
     <View style={[styles.wrap, { height: H }]} pointerEvents="none">
       <LinearGradient

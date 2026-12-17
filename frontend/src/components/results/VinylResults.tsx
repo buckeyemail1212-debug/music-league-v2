@@ -46,7 +46,7 @@ export interface VinylResultEntry {
   /**
    * Set for winners (rank 1): the existing designation ('ROUND WINNER' or
    * 'TIE · N WINNERS'). Used only to mark winners and ties — rendered as
-   * 🎉 / "Tied for 1st", never as a badge.
+   * "1st 🎉" / "Tied for 1st", never as a badge.
    */
   winnerLabel?: string | null;
 }
@@ -67,10 +67,11 @@ export interface VinylLayoutTuning extends VinylTuning {
   expandedSize: number;
   /** Animation time multiplier (1 = default). */
   animSlowdown: number;
-  /** Status-bar blur strength, fade distance (pt) and white wash (0–1). */
+  /** Status-bar blur strength, fade length (pt), white wash (0–1) and where it ends (× safe area). */
   blurIntensity: number;
   blurFade: number;
   blurWhite: number;
+  blurExtent: number;
   /** Minimum clear space between a record's visible glow and its rank text (pt). */
   textGap: number;
 }
@@ -85,9 +86,10 @@ export const VINYL_LAYOUT_DEFAULTS: VinylLayoutTuning = {
   spacing: 16,
   expandedSize: 0.36,
   animSlowdown: 1,
-  blurIntensity: 18,
-  blurFade: 18,
-  blurWhite: 0.72,
+  blurIntensity: 10,
+  blurFade: 14,
+  blurWhite: 0.3,
+  blurExtent: 0.84,
   textGap: 18,
 };
 
@@ -127,6 +129,9 @@ const PAD_V = 14;
 const INFO_GAP = 14;
 const MIN_SIDE_INFO = 172; // narrower than this → info drops below the record
 const DURATION = 340; // ms at animSlowdown 1 (motion.duration.base is 240)
+
+/** Space after a winner's rank for its 🎉 (pt). */
+const EMOJI_SPACE = 38;
 
 /** Rank/points column width the composition must leave free (pt). */
 const RANK_COL = { winner: 120, other: 100 };
@@ -356,11 +361,20 @@ const VinylResultRow = memo(function VinylResultRow({
           onPress={toggle}
           accessible={false}
           onLayout={(e: LayoutChangeEvent) => setTextH(Math.ceil(e.nativeEvent.layout.height))}
-          style={{ alignItems: left ? 'flex-start' : 'flex-end' }}
+          // Room for the 🎉 that hangs after the rank, so points stay aligned
+          // under the rank itself on either side.
+          style={{ alignItems: left ? 'flex-start' : 'flex-end', paddingRight: isWinner && !left ? EMOJI_SPACE : 0 }}
         >
-          <Text style={[styles.rankBig, isWinner && styles.rankBigWinner, { textAlign: left ? 'left' : 'right' }]}>
-            {isWinner ? `🎉 ${ordinal}` : ordinal}
-          </Text>
+          <View>
+            <Text style={[styles.rankBig, isWinner && styles.rankBigWinner, { textAlign: left ? 'left' : 'right' }]}>
+              {ordinal}
+            </Text>
+            {isWinner && (
+              <Text style={styles.rankEmoji} accessible={false}>
+                🎉
+              </Text>
+            )}
+          </View>
           <Text style={[styles.pointsSmall, { textAlign: left ? 'left' : 'right' }]}>
             {entry.points} {entry.points === 1 ? 'pt' : 'pts'}
           </Text>
@@ -378,7 +392,8 @@ const VinylResultRow = memo(function VinylResultRow({
       >
         <View onLayout={(e: LayoutChangeEvent) => setInfoH(Math.ceil(e.nativeEvent.layout.height))}>
           <Text style={styles.place}>
-            {isTie ? `🎉 Tied for ${ordinal}` : isWinner ? `🎉 ${ordinal} place` : `${ordinal} place`}
+            {isTie ? `Tied for ${ordinal}` : `${ordinal} place`}
+            {isWinner && <Text style={styles.placeEmoji}> 🎉</Text>}
           </Text>
           <Text style={styles.title}>{entry.title}</Text>
           <Text style={styles.artist}>{entry.artist}</Text>
@@ -546,7 +561,7 @@ export function VinylResultsList({
         </View>
         {footer}
       </ScrollView>
-      <TopSafeAreaBlur topInset={topInset} intensity={t.blurIntensity} fade={t.blurFade} whiteness={t.blurWhite} />
+      <TopSafeAreaBlur topInset={topInset} intensity={t.blurIntensity} fade={t.blurFade} whiteness={t.blurWhite} extent={t.blurExtent} />
     </View>
   );
 }
@@ -619,6 +634,9 @@ const styles = StyleSheet.create({
   collapsedText: { position: 'absolute', top: 0, justifyContent: 'center' },
   rankBig: { fontSize: 34, fontWeight: '800', letterSpacing: -1, color: colors.textPrimary },
   rankBigWinner: { fontSize: 40 },
+  // Hangs after the rank (outside its box) so points align under the rank.
+  rankEmoji: { position: 'absolute', left: '100%', marginLeft: 6, top: 11, fontSize: 25 },
+  placeEmoji: { fontSize: 11 },
   tieNote: { marginTop: 4, fontSize: 13, fontWeight: '600', color: colors.textSecondary },
   pointsSmall: { fontSize: 15, fontWeight: '600', color: colors.textSecondary, marginTop: -2 },
   youTag: { marginTop: 6, fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: colors.accent },
