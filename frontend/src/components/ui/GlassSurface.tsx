@@ -39,7 +39,7 @@ export interface GlassSurfaceProps extends Omit<ViewProps, 'style'> {
   mode?: 'auto' | GlassMode;
 }
 
-function resolveMode(requested: GlassSurfaceProps['mode'], reduceTransparency: boolean): GlassMode {
+export function resolveGlassMode(requested: GlassSurfaceProps['mode'], reduceTransparency: boolean): GlassMode {
   if (requested && requested !== 'auto') {
     // A forced 'native' still falls back if the device can't do it.
     if (requested === 'native' && !getNativeGlass()) return Platform.OS === 'ios' ? 'blur' : 'translucent';
@@ -56,6 +56,12 @@ function fallbackFill(mode: GlassMode, tint: GlassTint, tintColor?: string): str
   if (mode === 'opaque') return tint === 'accent' ? '#F3EDFF' : glass.fill.opaque;
   if (mode === 'translucent') return tint === 'accent' ? 'rgba(243,237,255,0.92)' : glass.fill.android;
   return glass.fill[tint];
+}
+
+/** The mode a GlassSurface with this `mode` prop actually renders in. */
+export function useGlassMode(requested: GlassSurfaceProps['mode'] = 'auto'): GlassMode {
+  const reduceTransparency = useReduceTransparency();
+  return resolveGlassMode(requested, reduceTransparency);
 }
 
 /**
@@ -80,8 +86,7 @@ export default function GlassSurface({
   mode: requestedMode = 'auto',
   ...rest
 }: GlassSurfaceProps) {
-  const reduceTransparency = useReduceTransparency();
-  const mode = resolveMode(requestedMode, reduceTransparency);
+  const mode = useGlassMode(requestedMode);
   const shadowLevel: ShadowLevel = shadow ?? (mode === 'native' ? 'none' : 'sm');
   const outer: ViewStyle = { borderRadius: radius, boxShadow: [...shadows[shadowLevel]] };
 

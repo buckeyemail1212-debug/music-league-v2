@@ -38,3 +38,26 @@ export function getNativeGlass(): NativeGlass {
 export function isNativeGlassSupported(): boolean {
   return getNativeGlass() !== null;
 }
+
+/** Raw capability flags, for the Design Lab's diagnostics panel. */
+export function getGlassDiagnostics(): {
+  moduleLinked: boolean;
+  liquidGlassAvailable: boolean | null;
+  glassApiAvailable: boolean | null;
+} {
+  if (Platform.OS !== 'ios') return { moduleLinked: false, liquidGlassAvailable: null, glassApiAvailable: null };
+  try {
+    if (!requireOptionalNativeModule('ExpoGlassEffect')) {
+      return { moduleLinked: false, liquidGlassAvailable: null, glassApiAvailable: null };
+    }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-glass-effect') as typeof import('expo-glass-effect');
+    return {
+      moduleLinked: true,
+      liquidGlassAvailable: mod.isLiquidGlassAvailable(),
+      glassApiAvailable: mod.isGlassEffectAPIAvailable(),
+    };
+  } catch {
+    return { moduleLinked: false, liquidGlassAvailable: null, glassApiAvailable: null };
+  }
+}

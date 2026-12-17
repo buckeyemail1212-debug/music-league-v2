@@ -3,11 +3,12 @@ import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-na
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
+import { shadows } from '../../theme/shadows';
 
 export interface AvatarStackUser {
   id: string;
-  /** Profile photo URL (the API's `profile_photo`). */
-  photo?: string | null;
+  /** Profile photo URL (the API's `profile_photo`), or a local asset. */
+  photo?: string | number | null;
 }
 
 export interface AvatarStackProps {
@@ -27,6 +28,8 @@ export interface AvatarStackProps {
   borderWidth?: number;
   /** Ring color. Default white. */
   borderColor?: string;
+  /** Soft shadow under each avatar. Default false. */
+  shadow?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -43,8 +46,10 @@ export default function AvatarStack({
   total,
   borderWidth = 2,
   borderColor = colors.bg,
+  shadow = false,
   style,
 }: AvatarStackProps) {
+  const ringShadow = shadow ? { boxShadow: [...shadows.xs] } : null;
   const count = Math.max(total ?? 0, users.length);
   const shown = users.slice(0, Math.max(0, max));
   const extra = count - shown.length;
@@ -68,9 +73,10 @@ export default function AvatarStack({
               marginLeft: i === 0 ? 0 : step,
               zIndex: layers - i,
             },
+            ringShadow,
           ]}
         >
-          <Avatar key={u.photo ?? 'none'} photo={u.photo} size={size} />
+          <Avatar key={String(u.photo ?? 'none')} photo={u.photo} size={size} />
         </View>
       ))}
       {extra > 0 && (
@@ -86,6 +92,7 @@ export default function AvatarStack({
               marginLeft: shown.length === 0 ? 0 : step,
               zIndex: 0,
             },
+            ringShadow,
           ]}
         >
           <View style={[styles.more, { width: size, height: size, borderRadius: size / 2 }]}>
@@ -99,18 +106,18 @@ export default function AvatarStack({
   );
 }
 
-function Avatar({ photo, size }: { photo?: string | null; size: number }) {
+function Avatar({ photo, size }: { photo?: string | number | null; size: number }) {
   const [failed, setFailed] = useState(false);
   const circle = { width: size, height: size, borderRadius: size / 2 };
   if (photo && !failed) {
     return (
       <Image
-        source={{ uri: photo }}
+        source={typeof photo === 'number' ? photo : { uri: photo }}
         style={circle}
         contentFit="cover"
         cachePolicy="memory-disk"
         transition={150}
-        recyclingKey={photo}
+        recyclingKey={typeof photo === 'string' ? photo : undefined}
         onError={() => setFailed(true)}
       />
     );
