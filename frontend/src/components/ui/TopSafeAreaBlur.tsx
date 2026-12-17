@@ -25,7 +25,7 @@ import { useGlassMode } from './GlassSurface';
 export default function TopSafeAreaBlur({
   topInset,
   intensity = 10,
-  fade = 14,
+  fade = 34,
   whiteness = 0.3,
   extent = 0.84,
 }: {
@@ -46,13 +46,14 @@ export default function TopSafeAreaBlur({
   const H = Math.max(1, Math.round(topInset * extent));
   const solid = Math.max(0, (H - fade) / H);
 
-  // Smooth ease-in-out to transparent over the last `fade` points.
-  const STEPS = 8;
+  // Gradual dissolve over the last `fade` points (most of the strip): an
+  // ease-in-out curve sampled finely so no step or edge is visible.
+  const STEPS = 16;
   const locations: number[] = [0];
   const alphas: number[] = [1];
   for (let k = 0; k <= STEPS; k++) {
     const u = k / STEPS;
-    const eased = u * u * (3 - 2 * u); // smoothstep
+    const eased = u * u * u * (u * (u * 6 - 15) + 10); // smootherstep
     locations.push(solid + (1 - solid) * u);
     alphas.push(1 - eased);
   }
