@@ -44,6 +44,12 @@ export interface FolderGlassProps {
   artwork?: readonly (ArtworkSource | null | undefined)[];
   /** Animate artwork entrance and count changes. Default true. */
   animateArtwork?: boolean;
+  /**
+   * Artwork still being fetched: show nothing behind the glass instead of
+   * the vinyl placeholder, so a league with real covers never flashes the
+   * placeholder first. Default false.
+   */
+  artworkLoading?: boolean;
   /** Proportion overrides (see FOLDER_DEFAULTS). */
   geometry?: Omit<FolderLayoutInput, 'width'>;
   /** Front-panel content; receives the computed layout for text constraints. */
@@ -78,6 +84,7 @@ export default function FolderGlass({
   width: widthProp,
   artwork = [],
   animateArtwork = true,
+  artworkLoading = false,
   geometry,
   children,
   intensity = 40,
@@ -135,7 +142,7 @@ export default function FolderGlass({
         height={totalH}
         top={L.topMargin}
         animated={animateArtwork}
-        emptyBehavior="vinyl"
+        emptyBehavior={artworkLoading ? 'hidden' : 'vinyl'}
         style={styles.artwork}
       />
 

@@ -28,7 +28,7 @@ import { getGlassDiagnostics } from '../components/ui/nativeGlass';
 import { useReduceTransparency } from '../hooks/useReduceTransparency';
 import { haptic } from '../utils/haptics';
 import { BACKDROP, COVERS, FOLDER_STATES, MEMBERS, type MockLeague } from './designLabMocks';
-import { isEligible, selectFolderArtwork, type ArtworkCandidate, type RoundStatus } from './artworkSelection';
+import { isEligible, selectFolderArtwork, type ArtworkCandidate, type RoundStatus } from '../utils/folderArtwork';
 
 const GUTTER = layoutTokens.screenGutter;
 

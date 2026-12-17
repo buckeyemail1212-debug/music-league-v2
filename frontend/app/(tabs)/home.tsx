@@ -9,9 +9,9 @@ import {
   Modal,
   Image,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
@@ -38,6 +38,10 @@ import { colors } from '../../src/theme/colors';
 import LeagueAvatar from '../../src/components/LeagueAvatar';
 import CreateJoinSheet from '../../src/components/CreateJoinSheet';
 import StoriesRing from '../../src/components/StoriesRing';
+import LeagueFolder, { LeagueProgressPill } from '../../src/components/ui/LeagueFolder';
+import PressableScale from '../../src/components/ui/PressableScale';
+import { computeFolderLayout } from '../../src/components/ui/folderGeometry';
+import { eligibleRounds, loadLeagueArtwork } from '../../src/utils/folderArtwork';
 import { FLOATING_NAV_CLEARANCE } from './_layout';
 
 // TEMPORARY dev-only Design Lab entry. `__DEV__` is the literal `false` in
@@ -159,6 +163,39 @@ export default function HomeScreen() {
   const [publicCount, setPublicCount] = useState<number>(
     () => publicLeaguesCache.get()?.length ?? 0,
   );
+  // Folder artwork per league: up to 3 most recent eligible song covers.
+  // undefined = not loaded yet (folder shows no placeholder meanwhile).
+  const [folderArt, setFolderArt] = useState<{ [leagueId: string]: string[] }>({});
+
+  const { width: screenW } = useWindowDimensions();
+  // Full-width folders inside the list's 20pt gutters (styles.listContent).
+  const folderW = screenW - 40;
+  const folderLayout = computeFolderLayout({ width: folderW });
+  const pillW = Math.min(folderW, Math.round(folderLayout.front.width * 1.08));
+
+  const setLeagueArt = (leagueId: string, covers: string[]) =>
+    setFolderArt((prev) => {
+      const cur = prev[leagueId];
+      if (cur && cur.length === covers.length && cur.every((c, i) => c === covers[i])) return prev;
+      return { ...prev, [leagueId]: covers };
+    });
+
+  // Runs after the league list has rendered and is never awaited, so artwork
+  // can't delay Home. Per-round results are cached in folderArtwork.ts, so
+  // focus/refresh reuse them instead of re-requesting.
+  const refreshFolderArtwork = (list: League[], roundsByLeague: { [id: string]: Round[] }) => {
+    list.forEach((l) => {
+      const rounds = roundsByLeague[l.id];
+      if (!rounds) return; // rounds request failed: keep what's shown, retry next focus
+      if (eligibleRounds(rounds).length === 0) {
+        setLeagueArt(l.id, []);
+        return;
+      }
+      loadLeagueArtwork(rounds)
+        .then((covers) => setLeagueArt(l.id, covers))
+        .catch(() => {});
+    });
+  };
 
   const flatListRef = useRef<FlatList>(null);
   const dataLoaded = useRef(false);
@@ -207,6 +244,7 @@ export default function HomeScreen() {
       setCachedImages(imgCache);
 
       const roundsData: { [id: string]: Round | null } = {};
+      const allRounds: { [id: string]: Round[] } = {};
       const standingsData: { [id: string]: LeagueStandings } = {};
       await Promise.all(
         active.map(async (l) => {
@@ -216,6 +254,7 @@ export default function HomeScreen() {
           ]);
           if (roundsRes) {
             const rounds = roundsRes.data;
+            allRounds[l.id] = rounds;
             // "Active" here means the round the creator/player should see
             // on the home card: scheduled (public R1 awaiting auto-start),
             // ready (awaiting manual start), submission (timer running),
@@ -234,6 +273,7 @@ export default function HomeScreen() {
       );
       setActiveRounds(roundsData);
       setLeagueStandings(standingsData);
+      refreshFolderArtwork(active, allRounds);
     } catch (err) {
       console.error('Failed to fetch home data:', err);
     } finally {
@@ -294,13 +334,9 @@ export default function HomeScreen() {
     const isLeading = rank === 1 && myPoints > 0 && !tiedAtRank;
     const progressPct = leaderPoints > 0 ? Math.min(1, myPoints / leaderPoints) : 0;
 
-    // Status pill: state-aware, with a live countdown when the user still
-    // needs to act. Colors are purple (action needed) or muted gray (no
-    // action). Never yellow/orange, per spec.
-    const PURPLE = '#7C3AED';
-    const MUTED = '#999999';
+    // Status label: state-aware, with a live countdown (folder detail line)
+    // when the user still needs to act.
     let pillText: string | null = null;
-    let pillColor = MUTED;
     let pillDeadline: string | null = null;
     let pillPrefix: string | undefined;
     const isCreator = item.creator_id === user?.id;
@@ -311,33 +347,26 @@ export default function HomeScreen() {
         // from a live submission phase at a glance.
         if (activeRound.starts_at) {
           pillDeadline = activeRound.starts_at;
-          pillColor = PURPLE;
           pillPrefix = 'Starts in';
         } else {
           pillText = 'STARTING SOON';
-          pillColor = PURPLE;
         }
       } else if (activeRound.status === 'ready') {
         // No timer yet — round hasn't been started. Creator sees
         // "READY TO START"; members see "WAITING TO START". Both muted.
         pillText = isCreator ? 'READY TO START' : 'WAITING TO START';
-        pillColor = MUTED;
       } else if (activeRound.status === 'submission') {
         if (activeRound.has_user_submitted) {
           pillText = 'SUBMITTED';
-          pillColor = MUTED;
         } else if (activeRound.submission_deadline) {
           pillDeadline = activeRound.submission_deadline;
-          pillColor = PURPLE;
           pillPrefix = 'Submit before';
         }
       } else if (activeRound.status === 'voting') {
         if (activeRound.has_user_voted) {
           pillText = 'VOTED';
-          pillColor = MUTED;
         } else if (activeRound.voting_deadline) {
           pillDeadline = activeRound.voting_deadline;
-          pillColor = PURPLE;
           pillPrefix = 'Vote before';
         }
       }
@@ -352,7 +381,6 @@ export default function HomeScreen() {
       } else if ((item.current_round || 0) > 0) {
         pillText = 'ROUND COMPLETE';
       }
-      pillColor = MUTED;
     }
 
     // Public leagues bump current_round to 1 at creation (so R1 is
@@ -372,91 +400,59 @@ export default function HomeScreen() {
       else if (activeRound?.status === 'scheduled') coverStatusLabel = 'Starting soon';
     }
 
+    // Standing line and place label: same rules and strings as before.
+    const ranked = hasStarted && hasAnyPoints && rank !== null;
+    const standingLabel = ranked
+      ? tiedAtRank
+        ? `Tied for ${getOrdinalSuffix(rank)}`
+        : isLeading
+          ? 'Leading'
+          : `${formatPoints(Math.max(0, leaderPoints - myPoints))} ${Math.max(0, leaderPoints - myPoints) === 1 ? 'pt' : 'pts'} behind`
+      : !pillDeadline
+        ? 'Waiting to start'
+        : null;
+    const scored = hasStarted && hasAnyPoints;
+    const art = folderArt[item.id];
+
     return (
-      <TouchableOpacity
-        style={styles.leagueTile}
+      <PressableScale
+        style={styles.folderItem}
+        scaleTo={0.98}
+        haptic="tap"
         onPress={() => router.push(`/league/${item.id}`)}
         onLongPress={() => displayImage && setZoomLeagueImage(displayImage)}
         delayLongPress={300}
-        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${item.name}`}
       >
-        {/* COVER — portrait 4/5 */}
-        <View style={styles.tileCover}>
-          {displayImage ? (
-            <Image source={{ uri: displayImage }} style={styles.tileCoverImage} resizeMode="cover" />
-          ) : (
-            <LinearGradient colors={['#7C3AED', '#4C1D95']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.tileCoverImage} />
-          )}
-          {/* top dark overlay for pill legibility */}
-          <LinearGradient colors={['rgba(0,0,0,0.45)', 'transparent']} style={styles.tileOverlayTop} pointerEvents="none" />
-          {/* bottom dark overlay for avatars */}
-          <LinearGradient colors={['transparent', 'rgba(0,0,0,0.45)']} style={styles.tileOverlayBottom} pointerEvents="none" />
-
-          {/* STATUS PILL — compact status label on cover */}
-          {coverStatusLabel ? (
-            <View style={styles.tilePillWrap}>
-              <View style={styles.tilePill}>
-                <View style={[styles.tilePillDot, { backgroundColor: pillColor }]} />
-                <Text style={styles.tilePillText} numberOfLines={1}>{coverStatusLabel}</Text>
-              </View>
-            </View>
-          ) : null}
-
-          {/* AVATARS — bottom-left, cap 4 */}
-          <View style={styles.tileAvatars}>
-            {item.members.slice(0, 4).map((m, i) => (
-              <View key={m.id} style={[styles.tileAvatar, { marginLeft: i > 0 ? -8 : 0, zIndex: 4 - i }]}>
-                {m.profile_photo ? (
-                  <Image source={{ uri: m.profile_photo }} style={styles.tileAvatarImg} />
-                ) : (
-                  <Ionicons name="person" size={12} color={colors.textTertiary} />
-                )}
-              </View>
-            ))}
-            {item.members.length > 4 && (
-              <View style={[styles.tileAvatar, styles.tileAvatarMore, { marginLeft: -8, zIndex: 0 }]}>
-                <Text style={styles.tileAvatarMoreText}>+{item.members.length - 4}</Text>
-              </View>
-            )}
-          </View>
-        </View>
-
-        {/* CAPTION — below cover */}
-        <View style={styles.tileCaption}>
-          <Text style={styles.tileName} numberOfLines={2}>{item.name}</Text>
-          <Text style={styles.tileTheme} numberOfLines={2}>{activeRound?.theme || 'No round theme'}</Text>
-          <Text style={styles.tileRound}>{`R${item.current_round || 1} of ${item.total_rounds}`}</Text>
-          {pillDeadline ? (
-            <View style={styles.tileCountdownRow}>
-              <Text style={styles.tileCountdownLabel}>{pillPrefix || 'Closes in'} </Text>
-              <CountdownText deadline={pillDeadline} style={styles.tileCountdownValue} />
-            </View>
-          ) : null}
-          {/* Standing line — only show "Waiting to start" when there's NO active countdown */}
-          {hasStarted && hasAnyPoints && rank !== null ? (
-            <Text style={[styles.tileStanding, isLeading && { color: '#10B981' }]} numberOfLines={1}>
-              {tiedAtRank
-                ? `Tied for ${getOrdinalSuffix(rank)}`
-                : isLeading
-                  ? 'Leading'
-                  : `${formatPoints(Math.max(0, leaderPoints - myPoints))} ${Math.max(0, leaderPoints - myPoints) === 1 ? 'pt' : 'pts'} behind`}
-            </Text>
-          ) : !pillDeadline ? (
-            <Text style={styles.tileStanding} numberOfLines={1}>Waiting to start</Text>
-          ) : null}
-
-          {/* Footer — place · progress · points (blank place when un-started) */}
-          <View style={styles.tileFooter}>
-            <Text style={[styles.tilePlace, (hasStarted && hasAnyPoints && isLeading) && { color: '#7C5CFF' }]}>
-              {!hasStarted || !hasAnyPoints || rank === null ? '' : isLeading ? '1st' : `#${rank}`}
-            </Text>
-            <View style={styles.tileProgressTrack}>
-              <View style={[styles.tileProgressFill, { width: `${(hasStarted && hasAnyPoints) ? Math.max(4, progressPct * 100) : 0}%`, backgroundColor: isLeading ? '#10B981' : '#7C5CFF' }]} />
-            </View>
-            <Text style={styles.tilePoints}>{(hasStarted && hasAnyPoints) ? myPoints : 0}</Text>
-          </View>
-        </View>
-      </TouchableOpacity>
+        <LeagueFolder
+          width={folderW}
+          name={item.name}
+          statusLabel={coverStatusLabel}
+          theme={activeRound?.theme || 'No round theme'}
+          roundLabel={`Round ${item.current_round || 1} of ${item.total_rounds}`}
+          detail={
+            pillDeadline ? (
+              <Text style={styles.folderDetail} numberOfLines={1}>
+                {`${pillPrefix || 'Closes in'} `}
+                <CountdownText deadline={pillDeadline} style={styles.folderCountdown} />
+              </Text>
+            ) : null
+          }
+          standingLabel={standingLabel}
+          members={item.members.map((m) => ({ id: m.id, photo: m.profile_photo ?? null }))}
+          memberCount={item.members.length}
+          artwork={art ?? []}
+          artworkLoading={art === undefined}
+        />
+        <LeagueProgressPill
+          width={pillW}
+          placeLabel={ranked ? (isLeading ? '1st' : `#${rank}`) : ''}
+          progress={scored ? progressPct : 0}
+          points={scored ? myPoints : 0}
+          leading={scored && isLeading}
+        />
+      </PressableScale>
     );
   };
 
@@ -610,13 +606,11 @@ export default function HomeScreen() {
         </View>
       ) : (
         <FlatList
-          key="leagues-grid-2col"
+          key="leagues-folders"
           ref={flatListRef}
           data={filteredLeagues}
           keyExtractor={(item) => item.id}
           renderItem={renderLeagueItem}
-          numColumns={2}
-          columnWrapperStyle={styles.leagueColumnWrapper}
           ListHeaderComponent={listHeader}
           ListFooterComponent={listFooter}
           ListEmptyComponent={
@@ -872,35 +866,10 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  // 2-column album-cover grid tiles
-  leagueColumnWrapper: { gap: 16, alignItems: 'flex-start', justifyContent: 'flex-start' },
-  leagueTile: { width: '48.5%', marginBottom: 16 },
-  tileCover: { width: '100%', aspectRatio: 4 / 5, position: 'relative', backgroundColor: '#EEE', borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 8, elevation: 3 },
-  tileCoverImage: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%' },
-  tileOverlayTop: { position: 'absolute', top: 0, left: 0, right: 0, height: '40%' },
-  tileOverlayBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: '40%' },
-  tilePillWrap: { position: 'absolute', top: 10, left: 10 },
-  tilePill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 11 },
-  tilePillDot: { width: 6, height: 6, borderRadius: 3 },
-  tilePillText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700', letterSpacing: 0.3 },
-  tileAvatars: { position: 'absolute', bottom: 10, left: 10, flexDirection: 'row', alignItems: 'center' },
-  tileAvatar: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.surface3, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#FFFFFF', overflow: 'hidden' },
-  tileAvatarImg: { width: 24, height: 24, borderRadius: 12 },
-  tileAvatarMore: { backgroundColor: '#6B6B6B' },
-  tileAvatarMoreText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
-  tileCaption: { paddingHorizontal: 4, paddingTop: 10 },
-  tileName: { fontSize: 15, fontWeight: '800', color: '#161618' },
-  tileTheme: { fontSize: 12, color: 'rgba(60,60,67,0.62)', marginTop: 2 },
-  tileRound: { fontSize: 12, fontWeight: '600', color: 'rgba(60,60,67,0.62)', marginTop: 6 },
-  tileCountdownRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2, flexWrap: 'wrap' },
-  tileCountdownLabel: { fontSize: 12, color: 'rgba(60,60,67,0.62)', fontWeight: '600' },
-  tileCountdownValue: { fontSize: 12, color: '#7C5CFF', fontWeight: '800' },
-  tileStanding: { fontSize: 12, fontWeight: '700', color: 'rgba(60,60,67,0.62)', marginTop: 2 },
-  tileFooter: { flexDirection: 'row', alignItems: 'center', marginTop: 10, gap: 8 },
-  tilePlace: { fontSize: 13, fontWeight: '800', color: '#161618', minWidth: 28 },
-  tileProgressTrack: { flex: 1, height: 4, backgroundColor: 'rgba(0,0,0,0.08)', borderRadius: 2, overflow: 'hidden' },
-  tileProgressFill: { height: 4, borderRadius: 2 },
-  tilePoints: { fontSize: 18, fontWeight: '800', color: '#161618', minWidth: 32, textAlign: 'right' },
+  // Now Playing: one full-width league folder + progress pill per row.
+  folderItem: { marginBottom: 28 },
+  folderDetail: { fontSize: 13, fontWeight: '500', color: colors.textSecondary },
+  folderCountdown: { fontSize: 13, color: '#7C5CFF', fontWeight: '800' },
   leagueCardV2: {
     backgroundColor: '#F2F2F2',
     borderRadius: 28,

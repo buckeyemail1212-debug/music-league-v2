@@ -18,6 +18,8 @@ export interface LeagueFolderProps {
   theme?: string | null;
   /** e.g. "Round 3 of 8". */
   roundLabel?: string | null;
+  /** Optional extra line under the round label (e.g. Home's live countdown). */
+  detail?: React.ReactNode;
   /** Existing standing line, e.g. "4 pts behind", "Leading", "Waiting to start". */
   standingLabel?: string | null;
   members: readonly AvatarStackUser[];
@@ -27,6 +29,8 @@ export interface LeagueFolderProps {
   geometry?: FolderGlassProps['geometry'];
   mode?: FolderGlassProps['mode'];
   animateArtwork?: boolean;
+  /** See FolderGlass `artworkLoading`. */
+  artworkLoading?: boolean;
   /** Design Lab diagnostics only. */
   debugLayers?: FolderGlassProps['debugLayers'];
   style?: StyleProp<ViewStyle>;
@@ -39,6 +43,7 @@ export default function LeagueFolder({
   statusLabel,
   theme,
   roundLabel,
+  detail,
   standingLabel,
   members,
   memberCount,
@@ -47,6 +52,7 @@ export default function LeagueFolder({
   geometry,
   mode,
   animateArtwork,
+  artworkLoading,
   debugLayers,
   style,
 }: LeagueFolderProps) {
@@ -57,6 +63,7 @@ export default function LeagueFolder({
       geometry={geometry}
       mode={mode}
       animateArtwork={animateArtwork}
+      artworkLoading={artworkLoading}
       debugLayers={debugLayers}
       style={style}
     >
@@ -85,6 +92,7 @@ export default function LeagueFolder({
                 {roundLabel}
               </Text>
             )}
+            {detail}
           </View>
 
           {/* Bottom row: standing on the left, members bottom-right. A row
