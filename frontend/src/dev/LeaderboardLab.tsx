@@ -184,12 +184,6 @@ export function LeaderboardLabSection({
 
       <Text style={styles.cap}>Data</Text>
       <Segmented options={LEADERBOARD_SETS.map((s) => s.label)} value={setIdx} onChange={setSetIdx} />
-      <Text style={styles.cap}>Text halo over the vinyl</Text>
-      <Segmented
-        options={['On', 'Off']}
-        value={tuning.halo > 0 ? 0 : 1}
-        onChange={(i) => setTuning((t) => ({ ...t, halo: i === 0 ? 1 : 0 }))}
-      />
       <Text style={styles.cap}>Preview width</Text>
       <Segmented options={WIDTHS.map((w) => w.label)} value={widthIdx} onChange={setWidthIdx} />
 

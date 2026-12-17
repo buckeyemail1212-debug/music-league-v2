@@ -71,8 +71,6 @@ export interface LeaderboardTuning {
   glowSpread: number;
   /** Scroll distance over which the vinyl shrinks (pt). */
   shrinkDistance: number;
-  /** White halo behind row text where it crosses the vinyl (0 = off). */
-  halo: number;
 }
 
 export const LEADERBOARD_DEFAULTS: LeaderboardTuning = {
@@ -88,7 +86,6 @@ export const LEADERBOARD_DEFAULTS: LeaderboardTuning = {
   glowOpacity: 0.5,
   glowSpread: 0.32,
   shrinkDistance: 220,
-  halo: 1,
 };
 
 /**
@@ -131,7 +128,6 @@ const LeaderboardRow = memo(function LeaderboardRow({
   t: LeaderboardTuning;
   onOpenProfile: (userId: string) => void;
 }) {
-  const halo = t.halo > 0 ? styles.halo : null;
   const pts = formatPoints(item.all_time_points);
   return (
     <Pressable
@@ -146,7 +142,6 @@ const LeaderboardRow = memo(function LeaderboardRow({
           styles.rank,
           { fontSize: t.rankSize, width: t.rankSize * 2.2 },
           isMe && styles.accent,
-          halo,
         ]}
       >
         {formatRank(item.rank)}
@@ -164,10 +159,10 @@ const LeaderboardRow = memo(function LeaderboardRow({
           <Ionicons name="person" size={Math.round(t.avatarSize * 0.42)} color={colors.textSecondary} />
         )}
       </View>
-      <Text style={[LEADERBOARD_TYPE.name, styles.name, isMe && styles.accent, halo]}>{item.username}</Text>
+      <Text style={[LEADERBOARD_TYPE.name, styles.name, isMe && styles.accent]}>{item.username}</Text>
       <View style={styles.pointsWrap}>
-        <Text style={[LEADERBOARD_TYPE.points, { fontSize: t.pointsSize }, halo]}>{pts}</Text>
-        <Text style={[LEADERBOARD_TYPE.unit, styles.unit, halo]}>pts</Text>
+        <Text style={[LEADERBOARD_TYPE.points, { fontSize: t.pointsSize }]}>{pts}</Text>
+        <Text style={[LEADERBOARD_TYPE.unit, styles.unit]}>pts</Text>
       </View>
     </Pressable>
   );
@@ -280,17 +275,27 @@ const VINYL_DY = 11.5 / 1254;
  * (no React renders while scrolling): it scales about the screen's
  * bottom-right corner, so it stays anchored there and keeps the same share
  * off-screen. Reduce Motion: stays at its small size.
+ *
+ * The shrink completes within the list's own scroll range, so by the end of
+ * any scrollable list every row sits clear of the (small) record; a list too
+ * short to scroll whose last rows would reach the large record starts small.
  */
 export function LeaderboardVinyl({
   scrollY,
   width: W,
   height: H,
   t,
+  range,
+  startSmall = false,
 }: {
   scrollY: SharedValue<number>;
   width: number;
   height: number;
   t: LeaderboardTuning;
+  /** Scroll distance for the full shrink (≤ the list's scroll range, so the end of any list is reached small). */
+  range: number;
+  /** Start at the small size (a list that can't scroll but would reach the large record). */
+  startSmall?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const D = W * t.vinylSize;
@@ -301,17 +306,23 @@ export function LeaderboardVinyl({
   const img = D / VINYL_DISC;
 
   const boxStyle = useAnimatedStyle(() => {
-    const k = reduceMotion
-      ? kMin
-      : interpolate(scrollY.value, [0, t.shrinkDistance], [1, kMin], Extrapolation.CLAMP);
+    const k =
+      reduceMotion || startSmall
+        ? kMin
+        : range <= 0
+          ? 1
+          : interpolate(scrollY.value, [0, range], [1, kMin], Extrapolation.CLAMP);
     return {
       transform: [{ translateX: (1 - k) * (W - cx) }, { translateY: (1 - k) * (H - cy) }, { scale: k }],
     };
   });
   const glowStyle = useAnimatedStyle(() => ({
-    opacity: reduceMotion
-      ? 0.6
-      : interpolate(scrollY.value, [0, t.shrinkDistance], [1, 0.6], Extrapolation.CLAMP),
+    opacity:
+      reduceMotion || startSmall
+        ? 0.6
+        : range <= 0
+          ? 1
+          : interpolate(scrollY.value, [0, range], [1, 0.6], Extrapolation.CLAMP),
   }));
 
   if (H <= 0) return null;
@@ -383,6 +394,7 @@ export default function LeaderboardPage({
 }: LeaderboardPageProps) {
   const t: LeaderboardTuning = { ...LEADERBOARD_DEFAULTS, ...tuning };
   const [H, setH] = useState(0);
+  const [contentH, setContentH] = useState(0);
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
@@ -401,6 +413,11 @@ export default function LeaderboardPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [viewerId, onOpenProfile, JSON.stringify(t)],
   );
+
+  // Layout-only values (recomputed when the list or size changes, never per frame).
+  const maxScroll = Math.max(0, contentH - H);
+  const listEnd = contentH - bottomClearance; // bottom of the last row, at rest
+  const vinylTop = H - width * t.vinylSize * (1 - t.vinylOff);
 
   const header = (
     <View style={styles.header}>
@@ -429,7 +446,14 @@ export default function LeaderboardPage({
 
   return (
     <View style={styles.page} onLayout={(e: LayoutChangeEvent) => setH(Math.round(e.nativeEvent.layout.height))}>
-      <LeaderboardVinyl scrollY={scrollY} width={width} height={H} t={t} />
+      <LeaderboardVinyl
+        scrollY={scrollY}
+        width={width}
+        height={H}
+        t={t}
+        range={Math.min(t.shrinkDistance, maxScroll)}
+        startSmall={maxScroll <= 0 && listEnd > vinylTop}
+      />
       <Animated.FlatList
         ref={listRef}
         data={entries ?? []}
@@ -439,6 +463,7 @@ export default function LeaderboardPage({
         ListEmptyComponent={empty}
         onScroll={onScroll}
         scrollEventThrottle={16}
+        onContentSizeChange={(_w: number, h: number) => setContentH(Math.round(h))}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingTop: topInset, paddingBottom: bottomClearance }}
       />
@@ -467,7 +492,6 @@ const styles = StyleSheet.create({
   pointsWrap: { flexDirection: 'row', alignItems: 'baseline', gap: 3, marginLeft: 8 },
   unit: { marginLeft: 1 },
   accent: { color: colors.accent },
-  halo: { textShadowColor: 'rgba(255,255,255,0.95)', textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } },
 
   skel: { backgroundColor: colors.surface3, borderRadius: 6 },
   empty: { marginTop: 40, paddingHorizontal: 40, textAlign: 'center', fontSize: 15, lineHeight: 21, color: colors.textSecondary },
