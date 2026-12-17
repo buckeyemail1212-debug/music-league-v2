@@ -350,9 +350,9 @@ function EmptyStateSection({ screenW }: { screenW: number }) {
 
   const portraitCases: { count: number; total?: number; caption: string }[] = [
     { count: 1, caption: '1 member — one upright portrait' },
-    { count: 2, caption: '2 members — overlapping, ±10° outward' },
+    { count: 2, caption: '2 members — slightly angled outward (±10°)' },
     { count: 3, caption: '3 members — one upright row (includes a missing photo)' },
-    { count: 4, caption: '4 members — 3 + 1' },
+    { count: 4, caption: '4 members — 2 + 2' },
     { count: 5, caption: '5 members — 3 + 2' },
     { count: 6, caption: '6 members — 3 + 3' },
     { count: 12, caption: '12 members — six portraits; +N only in the avatar stack' },
@@ -362,8 +362,9 @@ function EmptyStateSection({ screenW }: { screenW: number }) {
     <>
       <Section title="Pre-start: member portraits">
         <Text style={styles.note}>
-          Shown until the league has eligible song artwork. Portraits sit behind the frosted glass; the
-          overflow count stays in the circular avatar stack inside the folder.
+          Shown until the league has eligible song artwork: one shared white card, identical to a single album
+          cover in size and position, holding up to six oval portraits. The overflow count stays in the
+          circular avatar stack inside the folder.
         </Text>
         {portraitCases.map((c) => {
           const members = MEMBERS.slice(0, c.count);

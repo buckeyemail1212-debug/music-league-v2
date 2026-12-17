@@ -19,88 +19,99 @@ export interface MemberPortraitsProps {
   width: number;
   /** Box height. */
   height: number;
-  /** Distance from the box top to the first row's top. */
+  /** Distance from the box top to the card's top (same as the album cover). */
   top: number;
-  /** Reference size (the folder's album cover size); portraits scale from it. */
+  /** The folder's album cover size — the shared card is exactly this size. */
   baseSize: number;
   animated?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-// Tall oval proportions and arrangement — tune here.
+// Tune here.
 export const PORTRAIT = {
-  aspect: 1.32, // height ÷ width
+  aspect: 1.32, // oval height ÷ width
   max: 6,
-  widthSingle: 0.62, // × baseSize
-  widthPair: 0.56,
-  widthRow: 0.5,
-  pairOverlap: 0.18, // × portrait width
-  rowOverlap: 0.06,
+  // Fraction of the card's inner (white-inset) area the arrangement may use.
+  fill: 0.9,
+  gap: 0.045, // × inner size, between ovals
+  singleHeight: 0.86, // 1 member: oval height × inner size
+  pairWidth: 0.42, // 2 members: oval width × inner size
+  pairSpacing: 0.94, // 2 members: centre distance × oval width (slight overlap)
   pairRotation: 10, // degrees, outward
-  secondRowOffset: 0.56, // × portrait height
-  // Oval outline (original approved treatment).
   outline: '#D4D4D8',
   outlineWidth: 1.5,
 } as const;
 
-// White card matching the album artwork cards (LayeredArtwork): same corner
-// radius (0.07 × cover size, min 8), same white inset as the cover frame
-// (0.065 × cover size, min 4) and the same shadow token.
+// Same proportions as the single album cover card in LayeredArtwork.
 const CARD_RADIUS_RATIO = 0.07;
 const CARD_INSET_RATIO = 0.065;
 
-interface Slot {
-  x: number; // left
-  y: number; // top
+interface Oval {
+  cx: number; // centre within the inner area
+  cy: number;
+  w: number;
+  h: number;
   rot: number;
-  z: number;
 }
 
-/** Row structure: 1-3 → one row; 4 → 3+1; 5 → 3+2; 6+ → 3+3. */
+/** Row structure: 1–3 → one row; 4 → 2+2; 5 → 3+2; 6+ → 3+3. */
 function rowsFor(n: number): number[] {
   if (n <= 3) return [n];
+  if (n === 4) return [2, 2];
   return [3, n - 3];
 }
 
-function layoutSlots(n: number, W: number, top: number, pw: number, ph: number): Slot[] {
-  if (n === 1) return [{ x: (W - pw) / 2, y: top, rot: 0, z: 1 }];
+/** Ovals laid out inside a square inner area of side `A`. */
+function layoutOvals(n: number, A: number): Oval[] {
+  const c = A / 2;
+  if (n === 1) {
+    const h = A * PORTRAIT.singleHeight;
+    return [{ cx: c, cy: c, w: h / PORTRAIT.aspect, h, rot: 0 }];
+  }
   if (n === 2) {
-    const step = pw * (1 - PORTRAIT.pairOverlap);
-    const left = W / 2 - (pw + step) / 2;
+    const w = A * PORTRAIT.pairWidth;
+    const d = w * PORTRAIT.pairSpacing;
+    const h = w * PORTRAIT.aspect;
     return [
-      { x: left, y: top, rot: -PORTRAIT.pairRotation, z: 1 },
-      { x: left + step, y: top, rot: PORTRAIT.pairRotation, z: 2 },
+      { cx: c - d / 2, cy: c, w, h, rot: -PORTRAIT.pairRotation },
+      { cx: c + d / 2, cy: c, w, h, rot: PORTRAIT.pairRotation },
     ];
   }
-  const step = pw * (1 - PORTRAIT.rowOverlap);
-  const slots: Slot[] = [];
-  rowsFor(n).forEach((count, row) => {
-    const rowW = pw + step * (count - 1);
-    const left = (W - rowW) / 2;
-    const y = top + row * ph * PORTRAIT.secondRowOffset;
+  const rows = rowsFor(n);
+  const cols = Math.max(...rows);
+  const gap = A * PORTRAIT.gap;
+  const usable = A * PORTRAIT.fill;
+  // Largest oval width that fits both across and down.
+  const byWidth = (usable - gap * (cols - 1)) / cols;
+  const byHeight = (usable - gap * (rows.length - 1)) / rows.length / PORTRAIT.aspect;
+  const w = Math.min(byWidth, byHeight);
+  const h = w * PORTRAIT.aspect;
+  const blockH = rows.length * h + (rows.length - 1) * gap;
+  const top = (A - blockH) / 2;
+  const ovals: Oval[] = [];
+  rows.forEach((count, r) => {
+    const rowW = count * w + (count - 1) * gap;
+    const left = (A - rowW) / 2;
     for (let i = 0; i < count; i++) {
-      // Centre portrait of a row of three sits on top; the second row sits
-      // in front of the first.
-      const centreBoost = count === 3 && i === 1 ? 1 : 0;
-      slots.push({ x: left + i * step, y, rot: 0, z: row * 10 + 1 + centreBoost });
+      ovals.push({ cx: left + i * (w + gap) + w / 2, cy: top + r * (h + gap) + h / 2, w, h, rot: 0 });
     }
   });
-  return slots;
+  return ovals;
 }
 
 /**
- * Pre-start folder artwork: each member's tall oval profile picture (thin
- * light-grey outline) centred in a white rounded card styled like the album
- * artwork cards, placed behind the frosted front panel. Only the
- * two-member layout is angled; all others are upright. At most six are shown;
- * the overflow count lives in the folder's avatar stack, not here.
+ * Pre-start folder artwork: one white square card — identical in size,
+ * position, corner radius, inset and shadow to a single album cover — holding
+ * up to six tall oval member portraits (thin light-grey outlines). Because the
+ * card occupies the single-cover slot, the hand-off to album artwork happens
+ * in place. The overflow count lives in the folder's avatar stack, not here.
  */
 export default function MemberPortraits({
   members,
   width: W,
   height: H,
   top,
-  baseSize,
+  baseSize: C,
   animated = true,
   style,
 }: MemberPortraitsProps) {
@@ -108,9 +119,10 @@ export default function MemberPortraits({
   const n = shown.length;
   if (n === 0) return null;
 
-  const pw = Math.round(baseSize * (n === 1 ? PORTRAIT.widthSingle : n === 2 ? PORTRAIT.widthPair : PORTRAIT.widthRow));
-  const ph = Math.round(pw * PORTRAIT.aspect);
-  const slots = layoutSlots(n, W, top, pw, ph);
+  const inset = Math.max(4, Math.round(C * CARD_INSET_RATIO));
+  const radius = Math.max(8, Math.round(C * CARD_RADIUS_RATIO));
+  const A = C - inset * 2;
+  const ovals = layoutOvals(n, A);
 
   return (
     <Animated.View
@@ -119,92 +131,76 @@ export default function MemberPortraits({
       style={[{ width: W, height: H }, style]}
       pointerEvents="none"
     >
-      {shown.map((m, i) => (
-        <Portrait
-          key={m.id}
-          photo={m.photo}
-          w={pw}
-          h={ph}
-          slot={slots[i]}
-          radius={Math.max(8, Math.round(baseSize * CARD_RADIUS_RATIO))}
-          inset={Math.max(4, Math.round(baseSize * CARD_INSET_RATIO))}
-        />
-      ))}
+      <View
+        style={[
+          styles.card,
+          {
+            left: (W - C) / 2,
+            top,
+            width: C,
+            height: C,
+            borderRadius: radius,
+            padding: inset,
+            boxShadow: [...shadows.artwork],
+          },
+        ]}
+        accessible
+        accessibilityLabel={`${members.length} ${members.length === 1 ? 'member' : 'members'}`}
+      >
+        <View style={{ width: A, height: A }}>
+          {shown.map((m, i) => (
+            <OvalPortrait key={m.id} photo={m.photo} oval={ovals[i]} />
+          ))}
+        </View>
+      </View>
     </Animated.View>
   );
 }
 
-/**
- * One member card: a white rounded rectangle (the album-card treatment) with
- * the tall oval portrait centred inside it. Rotation applies to the whole
- * card, portrait included.
- */
-function Portrait({
-  photo,
-  w,
-  h,
-  slot,
-  radius,
-  inset,
-}: {
-  photo?: string | number | null;
-  w: number;
-  h: number;
-  slot: Slot;
-  radius: number;
-  inset: number;
-}) {
+function OvalPortrait({ photo, oval }: { photo?: string | number | null; oval: Oval }) {
   const clipId = `portrait${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  // Oval area inside the card's white inset.
-  const ow = w - inset * 2;
-  const oh = h - inset * 2;
+  const { w, h } = oval;
   const sw = PORTRAIT.outlineWidth;
-  const rx = ow / 2 - sw / 2;
-  const ry = oh / 2 - sw / 2;
+  const rx = w / 2 - sw / 2;
+  const ry = h / 2 - sw / 2;
   const hasPhoto = photo != null && photo !== '';
   return (
     <View
       style={[
-        styles.card,
+        styles.oval,
         {
-          left: slot.x,
-          top: slot.y,
+          left: oval.cx - w / 2,
+          top: oval.cy - h / 2,
           width: w,
           height: h,
-          zIndex: slot.z,
-          borderRadius: radius,
-          padding: inset,
-          boxShadow: [...shadows.artwork],
-          transform: [{ rotate: `${slot.rot}deg` }],
+          transform: [{ rotate: `${oval.rot}deg` }],
         },
       ]}
     >
-      <View style={{ width: ow, height: oh }}>
-        <Svg width={ow} height={oh}>
-          <Defs>
-            <ClipPath id={clipId}>
-              <Ellipse cx={ow / 2} cy={oh / 2} rx={rx} ry={ry} />
-            </ClipPath>
-          </Defs>
-          {hasPhoto ? (
-            <SvgImage
-              href={typeof photo === 'number' ? photo : { uri: photo as string }}
-              width={ow}
-              height={oh}
-              preserveAspectRatio="xMidYMid slice"
-              clipPath={`url(#${clipId})`}
-            />
-          ) : (
-            <Ellipse cx={ow / 2} cy={oh / 2} rx={rx} ry={ry} fill={colors.surface3} />
-          )}
-          <Ellipse cx={ow / 2} cy={oh / 2} rx={rx} ry={ry} fill="none" stroke={PORTRAIT.outline} strokeWidth={sw} />
-        </Svg>
-        {!hasPhoto && (
-          <View style={styles.fallbackIcon} pointerEvents="none">
-            <Ionicons name="person" size={Math.round(ow * 0.42)} color={colors.textTertiary} />
-          </View>
+      <Svg width={w} height={h}>
+        <Defs>
+          <ClipPath id={clipId}>
+            <Ellipse cx={w / 2} cy={h / 2} rx={rx} ry={ry} />
+          </ClipPath>
+        </Defs>
+        {hasPhoto ? (
+          <SvgImage
+            href={typeof photo === 'number' ? photo : { uri: photo as string }}
+            width={w}
+            height={h}
+            preserveAspectRatio="xMidYMid slice"
+            clipPath={`url(#${clipId})`}
+          />
+        ) : (
+          <Ellipse cx={w / 2} cy={h / 2} rx={rx} ry={ry} fill={colors.surface3} />
         )}
-      </View>
+        <Ellipse cx={w / 2} cy={h / 2} rx={rx} ry={ry} fill="none" stroke={PORTRAIT.outline} strokeWidth={sw} />
+      </Svg>
+      {!hasPhoto && (
+        <View style={styles.fallbackIcon} pointerEvents="none">
+          <Ionicons name="person" size={Math.round(w * 0.42)} color={colors.textTertiary} />
+        </View>
+      )}
     </View>
   );
 }
@@ -213,8 +209,9 @@ const styles = StyleSheet.create({
   card: {
     position: 'absolute',
     backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
+  },
+  oval: {
+    position: 'absolute',
   },
   fallbackIcon: {
     ...StyleSheet.absoluteFillObject,
