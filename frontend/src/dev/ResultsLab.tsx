@@ -81,6 +81,7 @@ function PreviewScreen({ cfg, onClose }: { cfg: PreviewConfig; onClose: () => vo
   const W = Math.min(cfg.width ?? screenW, screenW);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [resetToken, setResetToken] = useState(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liked = useMemo(() => new Set(cfg.set.liked), [cfg.set]);
   const noPreview = useMemo(() => new Set(cfg.set.noPreview), [cfg.set]);
@@ -115,7 +116,14 @@ function PreviewScreen({ cfg, onClose }: { cfg: PreviewConfig; onClose: () => vo
     (e: VinylResultEntry, s: MusicService) => say(`Would open ${SERVICE_NAME[s]} search: “${e.title} ${e.artist}”`),
     [say],
   );
-  const onOpenProfile = useCallback((e: VinylResultEntry) => say(`Would open @${e.submitter.username}'s profile`), [say]);
+  // Opening a profile leaves the screen; on return every record is collapsed.
+  const onOpenProfile = useCallback(
+    (e: VinylResultEntry) => {
+      say(`Would open @${e.submitter.username}'s profile — on return, records reset`);
+      setResetToken((n) => n + 1);
+    },
+    [say],
+  );
   const onReport = useCallback((e: VinylResultEntry) => say(`Would open “Report this song” for ${e.title}`), [say]);
 
   return (
@@ -128,13 +136,14 @@ function PreviewScreen({ cfg, onClose }: { cfg: PreviewConfig; onClose: () => vo
             width={W}
             tuning={cfg.tuning}
             glowSource={cfg.glowSource}
+            topInset={insets.top}
+            resetToken={resetToken}
             header={
               <ResultsHeader
                 roundNumber={cfg.set.roundNumber}
                 theme={cfg.set.theme}
                 statusLabel="Completed"
                 onBack={onClose}
-                topInset={insets.top}
               />
             }
             renderLike={renderLike}
@@ -183,15 +192,19 @@ function PreviewScreen({ cfg, onClose }: { cfg: PreviewConfig; onClose: () => vo
 
 type Num = { key: keyof VinylLayoutTuning; label: string; step: number; min: number; max: number; fmt?: (v: number) => string };
 const STEPPERS: Num[] = [
-  { key: 'diameter', label: 'Vinyl diameter (× width)', step: 0.02, min: 0.5, max: 0.86 },
-  { key: 'winnerScale', label: 'Winner scale', step: 0.04, min: 1, max: 1.3 },
+  { key: 'winnerSize', label: 'Winner size (× width)', step: 0.02, min: 0.5, max: 0.9 },
+  { key: 'minSize', label: 'Smallest record', step: 0.02, min: 0.3, max: 0.7 },
+  { key: 'maxSize', label: 'Largest record', step: 0.02, min: 0.4, max: 0.86 },
+  { key: 'offMin', label: 'Least off-screen', step: 0.02, min: 0, max: 0.4 },
+  { key: 'offMax', label: 'Most off-screen', step: 0.02, min: 0.04, max: 0.5 },
+  { key: 'spacing', label: 'Vertical spacing', step: 4, min: -8, max: 60, fmt: (v) => `${v}pt` },
+  { key: 'expandedSize', label: 'Expanded size (× width)', step: 0.02, min: 0.24, max: 0.5 },
   { key: 'labelRatio', label: 'Centre label', step: 0.02, min: 0.36, max: 0.6 },
   { key: 'grooves', label: 'Grooves', step: 2, min: 0, max: 30, fmt: (v) => String(v) },
-  { key: 'glowOpacity', label: 'Glow opacity', step: 0.04, min: 0, max: 0.8 },
+  { key: 'glowOpacity', label: 'Glow intensity', step: 0.04, min: 0, max: 0.8 },
   { key: 'glowSpread', label: 'Glow spread', step: 0.03, min: 0.06, max: 0.45 },
-  { key: 'offscreen', label: 'Off-screen amount', step: 0.03, min: 0, max: 0.36 },
-  { key: 'spacing', label: 'Vertical spacing', step: 4, min: -12, max: 48, fmt: (v) => `${v}pt` },
-  { key: 'expandedScale', label: 'Expanded scale', step: 0.04, min: 0.36, max: 0.72 },
+  { key: 'blurIntensity', label: 'Top blur intensity', step: 4, min: 0, max: 80, fmt: (v) => String(v) },
+  { key: 'blurFade', label: 'Top blur fade', step: 4, min: 0, max: 60, fmt: (v) => `${v}pt` },
   { key: 'animSlowdown', label: 'Animation time', step: 0.25, min: 0.5, max: 4, fmt: (v) => `${v}×` },
 ];
 

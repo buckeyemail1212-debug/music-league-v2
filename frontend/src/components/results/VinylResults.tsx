@@ -8,9 +8,6 @@ import {
   type LayoutChangeEvent,
   type ScrollViewProps,
 } from 'react-native';
-import MaskedView from '@react-native-masked-view/masked-view';
-import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Easing,
   interpolate,
@@ -25,7 +22,8 @@ import { Ionicons, FontAwesome } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
 import { haptic } from '../../utils/haptics';
 import { getOrdinalSuffix } from '../../utils/ordinal';
-import GlassSurface, { useGlassMode } from '../ui/GlassSurface';
+import GlassSurface from '../ui/GlassSurface';
+import TopSafeAreaBlur from '../ui/TopSafeAreaBlur';
 import VinylRecord, { vinylGlowPad, VINYL_DEFAULTS, type VinylTuning } from '../ui/VinylRecord';
 
 // Presentational only. Ranking, points, winners, "YOU", likes, playback and
@@ -49,29 +47,66 @@ export interface VinylResultEntry {
 }
 
 export interface VinylLayoutTuning extends VinylTuning {
-  /** Collapsed record diameter ÷ screen width. */
-  diameter: number;
-  /** Extra scale for winners (first place hierarchy). */
-  winnerScale: number;
-  /** Fraction of the record diameter allowed past the screen edge when collapsed. */
-  offscreen: number;
-  /** Vertical space between collapsed records, in points. */
+  /** Smallest collapsed record diameter, × screen width. */
+  minSize: number;
+  /** Largest non-winner collapsed diameter, × screen width. */
+  maxSize: number;
+  /** Winner diameter, × screen width (always the largest). */
+  winnerSize: number;
+  /** Least / most of a record's diameter allowed past the screen edge. */
+  offMin: number;
+  offMax: number;
+  /** Base vertical gap between collapsed records, in points. */
   spacing: number;
-  /** Expanded record diameter ÷ collapsed diameter. */
-  expandedScale: number;
-  /** Animation speed multiplier (1 = default; 2 = twice as slow). */
+  /** Expanded record diameter, × screen width — the same for every record. */
+  expandedSize: number;
+  /** Animation time multiplier (1 = default). */
   animSlowdown: number;
+  /** Status-bar blur strength and fade distance (pt). */
+  blurIntensity: number;
+  blurFade: number;
 }
 
 export const VINYL_LAYOUT_DEFAULTS: VinylLayoutTuning = {
   ...VINYL_DEFAULTS,
-  diameter: 0.6,
-  winnerScale: 1.2,
-  offscreen: 0.18,
-  spacing: 26,
-  expandedScale: 0.52,
+  minSize: 0.44,
+  maxSize: 0.64,
+  winnerSize: 0.74,
+  offMin: 0.04,
+  offMax: 0.42,
+  spacing: 18,
+  expandedSize: 0.36,
   animSlowdown: 1,
+  blurIntensity: 24,
+  blurFade: 18,
 };
+
+/**
+ * Deterministic collapsed compositions. Non-winners cycle through seven
+ * variations (size within min–max, how much is cropped by the edge, extra
+ * vertical air, where rank/points sit). Seven is odd and sides alternate,
+ * so the side+variation pairing only repeats every 14 records.
+ */
+const VARIANTS: readonly { size: number; crop: number; gap: number; align: 'start' | 'center' | 'end' }[] = [
+  { size: 0.25, crop: 0.85, gap: 4, align: 'center' }, // smaller, well cropped
+  { size: 0.6, crop: 0.15, gap: 16, align: 'start' }, // moderate, mostly visible
+  { size: 0.95, crop: 0.55, gap: 0, align: 'end' }, // large
+  { size: 0.1, crop: 0.3, gap: 12, align: 'center' }, // small
+  { size: 0.75, crop: 1.0, gap: 4, align: 'start' }, // large, deeply cropped
+  { size: 0.4, crop: 0.0, gap: 18, align: 'end' }, // medium, almost whole
+  { size: 0.65, crop: 0.65, gap: 8, align: 'center' },
+];
+const WINNER_CROP = 0.2;
+
+export function collapsedComposition(index: number, isWinner: boolean, W: number, t: VinylLayoutTuning) {
+  const left = index % 2 === 0;
+  if (isWinner) {
+    return { D: Math.round(W * t.winnerSize), off: WINNER_CROP, gap: 10, align: 'center' as const, left };
+  }
+  const v = VARIANTS[(index + VARIANTS.length - 1) % VARIANTS.length];
+  const D = Math.round(W * (t.minSize + (t.maxSize - t.minSize) * v.size));
+  return { D, off: t.offMin + (t.offMax - t.offMin) * v.crop, gap: v.gap, align: v.align, left };
+}
 
 export interface VinylResultSlots {
   /** The existing like button for this song. */
@@ -96,93 +131,48 @@ const DURATION = 340; // ms at animSlowdown 1 (motion.duration.base is 240)
 /* Header (completed rounds)                                            */
 /* ------------------------------------------------------------------ */
 
-/** Height of the soft blur-to-transparent tail below the header bar. */
-const HEADER_FADE = 30;
-
 /**
- * Floating frosted header (completed rounds). Sits over the scrolling records
- * and extends behind the status bar. Background: the approved masked
- * BlurView + white tint (as FolderGlass), faded out over a soft tail with a
- * gradient mask, so records blur and dissolve as they pass underneath — no
- * divider, no hard edge, no shadow. Android: translucent white fade (no
- * blur). Reduce Transparency: solid white with the same soft tail.
+ * Round header for completed rounds. Part of the scrolling page (not sticky):
+ * it scrolls away with the records; only the status-bar blur stays put.
  */
 export function ResultsHeader({
   roundNumber,
   theme,
   statusLabel,
   onBack,
-  topInset = 0,
 }: {
   roundNumber: number;
   theme?: string | null;
   /** Existing status, shown uppercase (e.g. COMPLETED). */
   statusLabel: string;
   onBack: () => void;
-  /** Safe-area top inset; the frosting extends behind the status bar. */
-  topInset?: number;
 }) {
-  const mode = useGlassMode('auto');
-  const [barH, setBarH] = useState(topInset + 64);
-  const bgH = barH + HEADER_FADE;
-  const solid = barH / bgH; // mask stays opaque to here, then fades
-
   return (
-    <View onLayout={(e) => setBarH(Math.ceil(e.nativeEvent.layout.height))} style={{ paddingTop: topInset }}>
-      <View style={[styles.headerBg, { height: bgH }]} pointerEvents="none">
-        {mode === 'native' || mode === 'blur' ? (
-          <MaskedView
-            style={StyleSheet.absoluteFill}
-            maskElement={
-              <LinearGradient
-                colors={['#000', '#000', 'rgba(0,0,0,0.55)', 'transparent']}
-                locations={[0, solid * 0.82, solid, 1]}
-                style={StyleSheet.absoluteFill}
-              />
-            }
-          >
-            <BlurView intensity={28} tint="light" style={StyleSheet.absoluteFill} />
-            <View style={[StyleSheet.absoluteFill, styles.headerTint]} />
-          </MaskedView>
-        ) : (
-          <LinearGradient
-            colors={
-              mode === 'opaque'
-                ? ['#FFFFFF', '#FFFFFF', 'rgba(255,255,255,0)']
-                : ['rgba(255,255,255,0.97)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,0)']
-            }
-            locations={[0, solid, 1]}
-            style={StyleSheet.absoluteFill}
-          />
+    <View style={styles.header}>
+      <Pressable
+        onPress={onBack}
+        hitSlop={10}
+        style={styles.backBtn}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+      >
+        <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
+      </Pressable>
+      <View style={styles.headerText}>
+        <Text style={styles.roundTitle} numberOfLines={1} accessibilityRole="header">
+          Round {roundNumber}
+        </Text>
+        {!!theme && (
+          <Text style={styles.roundTheme} numberOfLines={2}>
+            {theme}
+          </Text>
         )}
       </View>
-
-      <View style={styles.header}>
-        <Pressable
-          onPress={onBack}
-          hitSlop={10}
-          style={styles.backBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
-        </Pressable>
-        <View style={styles.headerText}>
-          <Text style={styles.roundTitle} numberOfLines={1} accessibilityRole="header">
-            Round {roundNumber}
-          </Text>
-          {!!theme && (
-            <Text style={styles.roundTheme} numberOfLines={2}>
-              {theme}
-            </Text>
-          )}
-        </View>
-        <GlassSurface radius={999} tint="light" shadow="sm" style={styles.statusPill} contentStyle={styles.statusPillInner}>
-          <Text style={styles.statusText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-            {statusLabel.toUpperCase()}
-          </Text>
-        </GlassSurface>
-      </View>
+      <GlassSurface radius={999} tint="light" shadow="sm" style={styles.statusPill} contentStyle={styles.statusPillInner}>
+        <Text style={styles.statusText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+          {statusLabel.toUpperCase()}
+        </Text>
+      </GlassSurface>
     </View>
   );
 }
@@ -216,22 +206,23 @@ const VinylResultRow = memo(function VinylResultRow({
   onReport,
 }: RowProps) {
   const reduceMotion = useReducedMotion();
-  const left = index % 2 === 0;
   const isWinner = !!entry.winnerLabel;
 
-  // Collapsed geometry.
-  const D = Math.round(W * t.diameter * (isWinner ? t.winnerScale : 1));
+  // Collapsed geometry: this record's own deterministic composition.
+  const comp = collapsedComposition(index, isWinner, W, t);
+  const { D, left } = comp;
   const pad = vinylGlowPad(D, t.glowSpread);
   const box = D + pad * 2;
-  const off = D * t.offscreen;
-  const Hc = D + t.spacing;
+  const off = D * comp.off;
+  const Hc = D + t.spacing + comp.gap;
   const cxC = left ? D / 2 - off : W - D / 2 + off;
   const cyC = Hc / 2;
   const collapsedTextW = Math.max(90, W - (D - off) - 14 - GUTTER);
+  const textInset = D * 0.16;
 
-  // Expanded geometry.
-  const s = t.expandedScale;
-  const De = D * s;
+  // Expanded geometry: one consistent size and layout for every record.
+  const De = Math.round(W * t.expandedSize);
+  const s = De / D;
   const sideInfoW = W - GUTTER * 2 - De - INFO_GAP;
   const stacked = sideInfoW < MIN_SIDE_INFO;
   const infoW = stacked ? W - GUTTER * 2 : sideInfoW;
@@ -312,6 +303,9 @@ const VinylResultRow = memo(function VinylResultRow({
             height: Hc,
             [left ? 'right' : 'left']: GUTTER,
             alignItems: left ? 'flex-start' : 'flex-end',
+            justifyContent: comp.align === 'start' ? 'flex-start' : comp.align === 'end' ? 'flex-end' : 'center',
+            paddingTop: comp.align === 'start' ? textInset : 0,
+            paddingBottom: comp.align === 'end' ? textInset : 0,
           },
           collapsedTextStyle,
         ]}
@@ -444,8 +438,12 @@ export interface VinylResultsListProps extends VinylResultSlots {
   tuning?: Partial<VinylLayoutTuning>;
   /** Glow colour source for every record. Default 'artwork'. */
   glowSource?: 'artwork' | 'brand';
-  /** Floating header (ResultsHeader); content scrolls underneath it. */
+  /** Page header (ResultsHeader); scrolls with the content. */
   header?: React.ReactNode;
+  /** Safe-area top inset: content starts below it and scrolls under the status-bar blur. */
+  topInset?: number;
+  /** Change to collapse every record (e.g. when the screen loses focus). */
+  resetToken?: number;
   footer?: React.ReactNode;
   refreshControl?: ScrollViewProps['refreshControl'];
   contentBottomInset?: number;
@@ -455,7 +453,8 @@ export interface VinylResultsListProps extends VinylResultSlots {
  * The scrolling vinyl composition. Any number of records can be open at
  * once; tapping a record toggles only that record. Expansion is local UI
  * state: it resets whenever this component mounts (leaving and returning
- * to the screen starts with everything collapsed). Expanding grows a row
+ * to the screen starts with everything collapsed; `resetToken` collapses
+ * everything without remounting). Expanding grows a row
  * downward, so the tapped record never moves under the user's finger.
  */
 export function VinylResultsList({
@@ -464,6 +463,8 @@ export function VinylResultsList({
   tuning,
   glowSource = 'artwork',
   header,
+  topInset = 0,
+  resetToken,
   footer,
   refreshControl,
   contentBottomInset = 0,
@@ -471,7 +472,11 @@ export function VinylResultsList({
 }: VinylResultsListProps) {
   const t: VinylLayoutTuning = { ...VINYL_LAYOUT_DEFAULTS, ...tuning };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const [headerH, setHeaderH] = useState(0);
+
+  // Leaving the screen (including to a profile) collapses everything.
+  useEffect(() => {
+    if (resetToken !== undefined) setExpanded(new Set());
+  }, [resetToken]);
 
   const onToggle = useCallback((id: string) => {
     setExpanded((prev) => {
@@ -482,21 +487,22 @@ export function VinylResultsList({
     });
   }, []);
 
-  // Room above the first record for its whole glow, below the header bar.
+  // Some air between the header and the first record so its glow has room
+  // to fade (the header has no background, so nothing cuts the glow off).
   const first = entries[0];
-  const firstD = first ? Math.round(width * t.diameter * (first.winnerLabel ? t.winnerScale : 1)) : 0;
-  const topSpace = headerH + vinylGlowPad(firstD, t.glowSpread) + 6;
+  const firstD = first ? collapsedComposition(0, !!first.winnerLabel, width, t).D : 0;
+  const firstAir = Math.round(vinylGlowPad(firstD, t.glowSpread) * 0.5);
 
   return (
     <View style={styles.scroll}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={{ paddingTop: topSpace, paddingBottom: contentBottomInset }}
-        scrollIndicatorInsets={{ top: headerH }}
+        contentContainerStyle={{ paddingTop: topInset, paddingBottom: contentBottomInset }}
         showsVerticalScrollIndicator={false}
         refreshControl={refreshControl}
       >
-        <View>
+        {header}
+        <View style={{ paddingTop: firstAir }}>
           {entries.map((e, i) => (
             <VinylResultRow
               key={e.id}
@@ -513,15 +519,7 @@ export function VinylResultsList({
         </View>
         {footer}
       </ScrollView>
-      {header != null && (
-        <View
-          style={styles.headerFloat}
-          pointerEvents="box-none"
-          onLayout={(e: LayoutChangeEvent) => setHeaderH(Math.ceil(e.nativeEvent.layout.height))}
-        >
-          {header}
-        </View>
-      )}
+      <TopSafeAreaBlur topInset={topInset} intensity={t.blurIntensity} fade={t.blurFade} />
     </View>
   );
 }
@@ -574,9 +572,6 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   scroll: { flex: 1, backgroundColor: colors.bg },
 
-  headerFloat: { position: 'absolute', top: 0, left: 0, right: 0 },
-  headerBg: { position: 'absolute', top: 0, left: 0, right: 0 },
-  headerTint: { backgroundColor: 'rgba(255,255,255,0.72)' },
   header: {
     flexDirection: 'row',
     alignItems: 'flex-start',
