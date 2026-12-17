@@ -29,6 +29,7 @@ import { useReduceTransparency } from '../hooks/useReduceTransparency';
 import { haptic } from '../utils/haptics';
 import { BACKDROP, COVERS, FOLDER_STATES, MEMBERS, type MockLeague } from './designLabMocks';
 import { ResultsLabSection } from './ResultsLab';
+import { LeaderboardLabSection } from './LeaderboardLab';
 import { isEligible, selectFolderArtwork, type ArtworkCandidate, type RoundStatus } from '../utils/folderArtwork';
 
 const GUTTER = layoutTokens.screenGutter;
@@ -72,6 +73,7 @@ export default function DesignLab() {
       >
         <Diagnostics />
         <ResultsLabSection Section={Section} Segmented={Segmented} Stepper={Stepper} />
+        <LeaderboardLabSection Section={Section} Segmented={Segmented} Stepper={Stepper} />
         <GlassSection screenW={screenW} />
         <FolderSection screenW={screenW} />
         <PreStartSection screenW={screenW} />

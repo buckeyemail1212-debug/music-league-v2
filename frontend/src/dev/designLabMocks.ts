@@ -12,7 +12,7 @@ export const COVERS = [
 
 export const BACKDROP = require('../../assets/dev/design-lab/backdrop.jpg');
 
-const PORTRAITS = [
+export const PORTRAITS = [
   require('../../assets/dev/design-lab/portrait-1.jpg'),
   require('../../assets/dev/design-lab/portrait-2.jpg'),
   require('../../assets/dev/design-lab/portrait-3.jpg'),
