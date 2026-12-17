@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { ClipPath, Defs, Ellipse, Image as SvgImage } from 'react-native-svg';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,9 +37,25 @@ export const PORTRAIT = {
   rowOverlap: 0.06,
   pairRotation: 10, // degrees, outward
   secondRowOffset: 0.56, // × portrait height
-  outline: '#D4D4D8',
-  outlineWidth: 1.5,
+  // White frame, same proportion as the album cover frames (LayeredArtwork:
+  // 0.065 × cover size), applied to the portrait's width.
+  frameRatio: 0.065,
+  frameMin: 4,
+  frameColor: '#FFFFFF',
 } as const;
+
+// The album covers' shadow (theme shadows.artwork: 0 2 6 @10% + 0 10 24 @16%)
+// expressed as iOS layer shadows. With a transparent view background, iOS
+// derives the shadow from the drawn pixels, so it follows the oval exactly —
+// boxShadow can only follow rounded rectangles. Android: no portrait shadow.
+const CONTACT_SHADOW = Platform.select<ViewStyle>({
+  ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowRadius: 3, shadowOpacity: 0.1 },
+  default: {},
+});
+const AMBIENT_SHADOW = Platform.select<ViewStyle>({
+  ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowRadius: 12, shadowOpacity: 0.16 },
+  default: {},
+});
 
 interface Slot {
   x: number; // left
@@ -81,8 +97,9 @@ function layoutSlots(n: number, W: number, top: number, pw: number, ph: number):
 }
 
 /**
- * Pre-start folder artwork: members' profile pictures as tall ovals with thin
- * light-grey outlines, placed behind the frosted front panel. Only the
+ * Pre-start folder artwork: members' profile pictures as tall ovals in thick
+ * white frames with the album covers' soft shadow — oval versions of the
+ * album artwork cards — placed behind the frosted front panel. Only the
  * two-member layout is angled; all others are upright. At most six are shown;
  * the overflow count lives in the folder's avatar stack, not here.
  */
@@ -119,43 +136,52 @@ export default function MemberPortraits({
 
 function Portrait({ photo, w, h, slot }: { photo?: string | number | null; w: number; h: number; slot: Slot }) {
   const clipId = `portrait${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const sw = PORTRAIT.outlineWidth;
-  const rx = w / 2 - sw / 2;
-  const ry = h / 2 - sw / 2;
+  const frame = Math.max(PORTRAIT.frameMin, Math.round(w * PORTRAIT.frameRatio));
+  // Outer oval = white frame (fills the existing portrait bounds); inner oval
+  // = photograph, inset by the frame width on every side.
+  const cx = w / 2;
+  const cy = h / 2;
+  const orx = w / 2;
+  const ory = h / 2;
+  const irx = orx - frame;
+  const iry = ory - frame;
   const hasPhoto = photo != null && photo !== '';
   return (
     <View
       style={[
         styles.portrait,
+        AMBIENT_SHADOW,
         { left: slot.x, top: slot.y, width: w, height: h, zIndex: slot.z, transform: [{ rotate: `${slot.rot}deg` }] },
       ]}
     >
-      <Svg width={w} height={h}>
-        <Defs>
-          <ClipPath id={clipId}>
-            <Ellipse cx={w / 2} cy={h / 2} rx={rx} ry={ry} />
-          </ClipPath>
-        </Defs>
-        {hasPhoto ? (
-          <SvgImage
-            href={typeof photo === 'number' ? photo : { uri: photo as string }}
-            width={w}
-            height={h}
-            preserveAspectRatio="xMidYMid slice"
-            clipPath={`url(#${clipId})`}
-          />
-        ) : (
-          <Ellipse cx={w / 2} cy={h / 2} rx={rx} ry={ry} fill={colors.surface3} />
-        )}
-        <Ellipse cx={w / 2} cy={h / 2} rx={rx} ry={ry} fill="none" stroke={PORTRAIT.outline} strokeWidth={sw} />
-      </Svg>
-      {!hasPhoto && (
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <View style={styles.fallbackIcon}>
-            <Ionicons name="person" size={Math.round(w * 0.42)} color={colors.textTertiary} />
+      <View style={[StyleSheet.absoluteFill, CONTACT_SHADOW]}>
+        <Svg width={w} height={h}>
+          <Defs>
+            <ClipPath id={clipId}>
+              <Ellipse cx={cx} cy={cy} rx={irx} ry={iry} />
+            </ClipPath>
+          </Defs>
+          <Ellipse cx={cx} cy={cy} rx={orx} ry={ory} fill={PORTRAIT.frameColor} />
+          {hasPhoto ? (
+            <SvgImage
+              href={typeof photo === 'number' ? photo : { uri: photo as string }}
+              x={frame}
+              y={frame}
+              width={w - frame * 2}
+              height={h - frame * 2}
+              preserveAspectRatio="xMidYMid slice"
+              clipPath={`url(#${clipId})`}
+            />
+          ) : (
+            <Ellipse cx={cx} cy={cy} rx={irx} ry={iry} fill={colors.surface3} />
+          )}
+        </Svg>
+        {!hasPhoto && (
+          <View style={styles.fallbackIcon} pointerEvents="none">
+            <Ionicons name="person" size={Math.round(w * 0.4)} color={colors.textTertiary} />
           </View>
-        </View>
-      )}
+        )}
+      </View>
     </View>
   );
 }
@@ -165,7 +191,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
   },
   fallbackIcon: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
   },
