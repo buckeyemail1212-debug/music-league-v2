@@ -3,14 +3,16 @@
 // Pipeline (existing dependencies only — no new packages, no network beyond
 // the artwork image itself, which expo-image already caches):
 //   expo-image Image.loadAsync (downscaled) → expo-image-manipulator resize
-//   to 24×24 → PNG (base64) → decoded here in JS → dominant chromatic hue.
+//   to 64×64 → PNG (base64) → decoded here in JS → most distinctive hue.
 // Results are cached per artwork URL for the session, and in-flight work is
 // shared, so scrolling/expansion/playback never recompute a colour.
 import { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
-const SAMPLE = 24;
+// 64×64: fine enough that thin coloured lettering and small logos survive
+// the downscale (at 24×24 they were averaged into the background).
+const SAMPLE = 64;
 
 /* ------------------------------------------------------------------ */
 /* Colour choice (pure)                                                 */
@@ -42,23 +44,31 @@ function hslToHex(h: number, s: number, l: number): string {
 }
 
 /**
- * Dominant *meaningful* colour from RGBA pixels, softened for a glow.
- * - Near-black, near-white and low-chroma (grey/muted) pixels are ignored.
- * - Remaining pixels vote into 10° hue bins, weighted toward vivid pixels,
- *   so a small distinct accent on a mostly neutral cover still wins.
- * - Fewer than ~2% chromatic pixels → monochrome → null (caller uses Riff purple).
- * - The result is clamped to a soft saturation/lightness band: never neon,
- *   always visible on white.
+ * The cover's most distinctive colour, softened for a glow.
+ *
+ * Tuned on real album artwork, not just flat mock covers. Photos are full of
+ * skin, beige, tan, wood and brown that are technically "coloured" and
+ * cover a lot of area; counting pixels let them win almost every time. So:
+ * - Ignored like greys: near-black, low-chroma, near-white tints, and warm
+ *   neutrals (hue 10–50° unless clearly saturated and bright — skin, beige,
+ *   tan, brown, wood). Vivid oranges and reds still count.
+ * - Each remaining pixel votes for its hue (15° bins) with weight chroma³, so
+ *   a small vivid accent (red lettering, a blue logo) beats a large muted
+ *   area, while a big colourful region still wins on a colourful cover.
+ * - Under 0.3% of pixels in the winning hue → no meaningful colour → null
+ *   (caller uses Riff purple). Monochrome covers land here.
+ * - The result is clamped to the approved soft band (saturation 0.40–0.72,
+ *   lightness 0.48–0.60): never neon, always visible on white.
  */
 export function pickGlowColor(rgba: Uint8Array | number[]): string | null {
-  const BINS = 36;
+  const BINS = 24;
   const weight = new Float64Array(BINS);
-  const sumH = new Float64Array(BINS); // circular mean via vector sums
-  const sumHx = new Float64Array(BINS);
+  const sumSin = new Float64Array(BINS); // circular mean via vector sums
+  const sumCos = new Float64Array(BINS);
   const sumS = new Float64Array(BINS);
   const sumL = new Float64Array(BINS);
+  const count = new Float64Array(BINS);
   let opaque = 0;
-  let chromatic = 0;
   for (let i = 0; i + 3 < rgba.length; i += 4) {
     if (rgba[i + 3] < 128) continue;
     opaque++;
@@ -68,20 +78,21 @@ export function pickGlowColor(rgba: Uint8Array | number[]): string | null {
     const max = Math.max(r, g, b);
     const min = Math.min(r, g, b);
     const chroma = max - min;
-    if (max < 40 || chroma < 38) continue; // black / grey / muted
-    if (min > 225) continue; // near-white tint
+    if (max < 40 || chroma < 46 || min > 230) continue; // black / grey / pale tint
     const [h, s, l] = rgbToHsl(r, g, b);
-    chromatic++;
+    if (h >= 10 && h <= 50 && (chroma / max < 0.75 || max < 153)) continue; // skin, beige, tan, brown, wood
+    const c = chroma / 255;
+    const w = c * c * c;
     const bin = Math.floor(h / (360 / BINS)) % BINS;
-    const w = 0.4 + chroma / 255;
-    weight[bin] += w;
     const rad = (h * Math.PI) / 180;
-    sumH[bin] += Math.sin(rad) * w;
-    sumHx[bin] += Math.cos(rad) * w;
+    weight[bin] += w;
+    sumSin[bin] += Math.sin(rad) * w;
+    sumCos[bin] += Math.cos(rad) * w;
     sumS[bin] += s * w;
     sumL[bin] += l * w;
+    count[bin]++;
   }
-  if (opaque === 0 || chromatic < Math.max(4, opaque * 0.02)) return null;
+  if (opaque === 0) return null;
 
   // Strongest hue neighbourhood (bin ± 1).
   let best = 0;
@@ -93,18 +104,22 @@ export function pickGlowColor(rgba: Uint8Array | number[]): string | null {
       best = i;
     }
   }
+  const near = [(best + BINS - 1) % BINS, best, (best + 1) % BINS];
+  let n = 0;
   let w = 0;
   let sx = 0;
   let cx = 0;
   let s = 0;
   let l = 0;
-  for (const j of [(best + BINS - 1) % BINS, best, (best + 1) % BINS]) {
+  for (const j of near) {
+    n += count[j];
     w += weight[j];
-    sx += sumH[j];
-    cx += sumHx[j];
+    sx += sumSin[j];
+    cx += sumCos[j];
     s += sumS[j];
     l += sumL[j];
   }
+  if (w <= 0 || n < opaque * 0.003) return null;
   const hue = ((Math.atan2(sx, cx) * 180) / Math.PI + 360) % 360;
   const sat = Math.min(0.72, Math.max(0.4, s / w));
   const light = Math.min(0.6, Math.max(0.48, l / w));
@@ -350,8 +365,8 @@ const keyOf = (a: ArtworkInput) => (a == null || a === '' ? null : typeof a === 
 
 async function extract(artwork: string | number): Promise<string | null> {
   const img = await Image.loadAsync(typeof artwork === 'number' ? artwork : { uri: artwork }, {
-    maxWidth: 96,
-    maxHeight: 96,
+    maxWidth: 160,
+    maxHeight: 160,
   });
   try {
     const small = await ImageManipulator.manipulate(img).resize({ width: SAMPLE, height: SAMPLE }).renderAsync();
