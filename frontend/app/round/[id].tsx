@@ -17,8 +17,6 @@ import {
   Platform,
   Pressable,
   Image,
-  Animated,
-  Easing,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import ShareResultsModal, {
@@ -35,6 +33,7 @@ import { PreviewPlayButton, stopAllPreviews } from '../../src/components/Preview
 import LikeButton from '../../src/components/LikeButton';
 import AlbumArt from '../../src/components/AlbumArt';
 import ReportReasonSheet from '../../src/components/ReportReasonSheet';
+import CompletedRoundResults from '../../src/components/results/CompletedRoundResults';
 import {
   getRound,
   getSubmissions,
@@ -774,8 +773,13 @@ export default function RoundScreen() {
     );
   }
 
+  // Completed rounds use the vinyl results page: its header scrolls with the
+  // content under a status-bar blur, so the top safe area isn't padded here.
+  const resultsView = round.status === 'completed' && !!results;
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={resultsView ? ['left', 'right'] : undefined}>
+      {!resultsView && (
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
@@ -794,6 +798,7 @@ export default function RoundScreen() {
           </Text>
         </View>
       </View>
+      )}
 
       {/* Timer */}
       {round.status !== 'completed' && timeRemaining && (
@@ -1059,282 +1064,21 @@ export default function RoundScreen() {
       {/* COMPLETED - RESULTS */}
       {round.status === 'completed' && results && (
         <>
-          {results.winners && results.winners.length > 0 && (() => {
-            // Winner-hero always uses the accent (purple/lavender) look,
-            // regardless of who won — card bg = heroColor + '1A' (light
-            // lavender), border = heroColor + '54', label/rank/points purple.
-            const mineWon =
-              !results.is_tie && results.winners[0]?.user_id === user?.id;
-            const heroColor = colors.accent;
-            return (
-              <View
-                accessibilityRole="summary"
-                accessibilityLabel="Round winner"
-                style={[
-                  styles.winnerHero,
-                  {
-                    borderColor: heroColor + '54',
-                    backgroundColor: heroColor + '1A',
-                  },
-                ]}
-              >
-                <View style={styles.winnerHeroLabelRow}>
-                  <Ionicons
-                    name={results.is_tie ? 'ribbon' : 'trophy'}
-                    size={14}
-                    color={heroColor}
-                  />
-                  <Text style={[styles.winnerHeroLabel, { color: heroColor }]}>
-                    {results.is_tie
-                      ? `TIE · ${results.winners.length} WINNERS`
-                      : 'ROUND WINNER'}
-                  </Text>
-                </View>
-
-                {results.is_tie ? (
-                  <View style={{ marginTop: 6 }}>
-                    {results.winners.map((w, i) => {
-                      const isMeRow = w.user_id === user?.id;
-                      return (
-                        <View
-                          key={w.submission_id}
-                          style={[
-                            styles.winnerHeroBody,
-                            i > 0 && styles.winnerHeroBodyTiedRow,
-                          ]}
-                        >
-                          <View style={styles.winnerHeroArtWrap}>
-                            <AlbumArt
-                              uri={w.song.cover_url}
-                              size={64}
-                              borderRadius={10}
-                            />
-                            <View
-                              style={[
-                                styles.winnerHeroRankBadge,
-                                { backgroundColor: heroColor },
-                              ]}
-                            >
-                              <Text style={styles.winnerHeroRankBadgeText}>1</Text>
-                            </View>
-                          </View>
-                          <View style={{ flex: 1, marginLeft: 14 }}>
-                            <Text style={styles.winnerHeroSong} numberOfLines={1}>
-                              {w.song.title}
-                            </Text>
-                            <Text style={styles.winnerHeroArtist} numberOfLines={1}>
-                              {w.song.artist}
-                            </Text>
-                            <View style={styles.winnerHeroSubRow}>
-                              <TouchableOpacity
-                                style={styles.winnerHeroUserTap}
-                                activeOpacity={0.7}
-                                onPress={() => router.push(`/user/${w.user_id}`)}
-                              >
-                                <View style={styles.winnerHeroAvatar}>
-                                  {w.profile_photo ? (
-                                    <Image
-                                      source={{ uri: w.profile_photo }}
-                                      style={styles.winnerHeroAvatarImg}
-                                    />
-                                  ) : (
-                                    <Ionicons name="person" size={14} color={colors.textTertiary} />
-                                  )}
-                                </View>
-                                <Text style={styles.winnerHeroUser} numberOfLines={1}>
-                                  {w.username}
-                                  {isMeRow ? ' · YOU' : ''}
-                                </Text>
-                              </TouchableOpacity>
-                              <View style={styles.winnerHeroPtsGroup}>
-                                <LikeButton song={w.song} size={18} style={styles.likeBtnWinner} />
-                                <PreviewPlayButton
-                                  previewUrl={w.song.preview_url}
-                                  deezerId={w.song.deezer_id}
-                                  songId={`winner-${w.song.deezer_id}`}
-                                  size={16}
-                                  style={styles.playButtonWinner}
-                                />
-                                <Text
-                                  style={[
-                                    styles.winnerHeroPts,
-                                    { color: heroColor },
-                                  ]}
-                                >
-                                  {w.points}
-                                </Text>
-                                <Text style={styles.winnerHeroPtsUnit}>PTS</Text>
-                              </View>
-                            </View>
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <View style={styles.winnerHeroBody}>
-                    <View style={styles.winnerHeroArtWrap}>
-                      <AlbumArt
-                        uri={results.winners[0].song.cover_url}
-                        size={80}
-                        borderRadius={12}
-                      />
-                      <View
-                        style={[
-                          styles.winnerHeroRankBadge,
-                          { backgroundColor: heroColor },
-                        ]}
-                      >
-                        <Text style={styles.winnerHeroRankBadgeText}>1</Text>
-                      </View>
-                    </View>
-                    <View style={{ flex: 1, marginLeft: 14 }}>
-                      <Text style={styles.winnerHeroSong} numberOfLines={1}>
-                        {results.winners[0].song.title}
-                      </Text>
-                      <Text style={styles.winnerHeroArtist} numberOfLines={1}>
-                        {results.winners[0].song.artist}
-                      </Text>
-                      <View style={styles.winnerHeroSubRow}>
-                        <TouchableOpacity
-                          style={styles.winnerHeroUserTap}
-                          activeOpacity={0.7}
-                          onPress={() => router.push(`/user/${results.winners[0].user_id}`)}
-                        >
-                          <View style={styles.winnerHeroAvatar}>
-                            {results.winners[0].profile_photo ? (
-                              <Image
-                                source={{ uri: results.winners[0].profile_photo }}
-                                style={styles.winnerHeroAvatarImg}
-                              />
-                            ) : (
-                              <Ionicons name="person" size={14} color={colors.textTertiary} />
-                            )}
-                          </View>
-                          <Text style={styles.winnerHeroUser} numberOfLines={1}>
-                            {results.winners[0].username}
-                            {mineWon ? ' · YOU' : ''}
-                          </Text>
-                        </TouchableOpacity>
-                        <View style={styles.winnerHeroPtsGroup}>
-                          <LikeButton song={results.winners[0].song} size={18} style={styles.likeBtnWinner} />
-                          <PreviewPlayButton
-                            previewUrl={results.winners[0].song.preview_url}
-                            deezerId={results.winners[0].song.deezer_id}
-                            songId={`winner-single-${results.winners[0].song.deezer_id}`}
-                            size={16}
-                            style={styles.playButtonWinner}
-                          />
-                          <Text style={[styles.winnerHeroPts, { color: heroColor }]}>
-                            {results.winners[0].points}
-                          </Text>
-                          <Text style={styles.winnerHeroPtsUnit}>PTS</Text>
-                        </View>
-                      </View>
-                    </View>
-                  </View>
-                )}
-              </View>
-            );
-          })()}
-
-          {(() => {
-            // FULL RESULTS = every submission in the round, ranked
-            // top-to-bottom by points. Winners are NOT excluded — they
-            // appear at the top; the tie banner above already calls
-            // them out, and removing them here meant a 2-submission tie
-            // collapsed the section to "no other submissions". Within
-            // a tie, secondary sort is alphabetical by song title to
-            // keep ordering stable (the backend just sorts by points).
-            const fullList = [...(results.rankings ?? [])].sort((a, b) => {
-              if (b.points !== a.points) return b.points - a.points;
-              const at = (a.song?.title || '').toLowerCase();
-              const bt = (b.song?.title || '').toLowerCase();
-              if (at < bt) return -1;
-              if (at > bt) return 1;
-              return 0;
-            });
-            const maxPoints = Math.max(
-              1,
-              ...(results.rankings ?? []).map((r) => r.points || 0),
-            );
-            return (
-              <FlatList
-                data={fullList}
-                keyExtractor={(item) => item.submission_id}
-                renderItem={({ item, index }) => (
-                  <ResultsRankRow
-                    item={item}
-                    index={index}
-                    maxPoints={maxPoints}
-                    isMe={item.user_id === user?.id}
-                    onLongPress={
-                      item.user_id === user?.id
-                        ? undefined
-                        : () => setReportSubId(item.submission_id)
-                    }
-                    onOpenSpotify={() => openInService(item.song, 'spotify')}
-                    onOpenApple={() => openInService(item.song, 'apple')}
-                    onOpenYoutube={() => openInService(item.song, 'youtube')}
-                  />
-                )}
-                ListHeaderComponent={
-                  <Text style={styles.fullResultsLabel}>FULL RESULTS</Text>
-                }
-                ListEmptyComponent={
-                  // Only fires when literally zero submissions exist.
-                  // The hosting branch already gates on
-                  // `results.winners.length > 0`, so the only way to
-                  // hit this path is a results payload with rankings=[],
-                  // which shouldn't happen in practice.
-                  <Text style={styles.emptyRestText}>
-                    No submissions in this round.
-                  </Text>
-                }
-                contentContainerStyle={styles.listContent}
-                refreshControl={
-                  <RefreshControl
-                    refreshing={refreshing}
-                    onRefresh={onRefresh}
-                    tintColor={colors.accent}
-                  />
-                }
-                ListFooterComponent={
-                  <>
-                    {results.non_submitters && results.non_submitters.length > 0 && (
-                      <View style={styles.nonSubmittersSection}>
-                        <Text style={styles.nonSubmittersHeading}>NO SUBMISSION</Text>
-                        {results.non_submitters.map((ns) => (
-                          <View key={ns.user_id} style={styles.nonSubmitterRow}>
-                            <Text style={styles.nonSubmitterName} numberOfLines={1}>
-                              {ns.username} <Text style={styles.nonSubmitterMeta}>(no submission)</Text>
-                            </Text>
-                            <Text style={styles.nonSubmitterPoints}>0 pts</Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
-                    <View style={styles.shareResultsFooter}>
-                      <TouchableOpacity
-                        style={styles.shareResultsButton}
-                        onPress={() => setShowShareModal(true)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.shareResultsText}>Share Results</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.expandResultsButton}
-                        onPress={() => setShowExpandModal(true)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.expandResultsText}>Expand Results</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </>
-                }
-              />
-            );
-          })()}
+          <CompletedRoundResults
+            roundNumber={round.round_number}
+            theme={round.theme}
+            results={results}
+            viewerId={user?.id}
+            topInset={insets.top}
+            bottomInset={insets.bottom}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            onBack={() => router.back()}
+            onOpenProfile={(userId) => router.push(`/user/${userId}`)}
+            onReport={(submissionId) => setReportSubId(submissionId)}
+            onShare={() => setShowShareModal(true)}
+            onExpand={() => setShowExpandModal(true)}
+          />
 
           {/* Redesigned share modal — Story / Square / Top 3 views */}
           {showShareModal && buildShareData() && (
@@ -1680,117 +1424,6 @@ export default function RoundScreen() {
         context={round.id}
       />
     </SafeAreaView>
-  );
-}
-
-// ── Results rank row (non-winner list) ──────────────────────────────────────
-//
-// Each row owns an Animated.Value that interpolates 0 → 1 and drives the
-// background bar's width. Bars stagger in top → bottom (index * 80ms delay)
-// so the list "draws in" when the completed state mounts.
-function ResultsRankRow({
-  item,
-  index,
-  maxPoints,
-  isMe,
-  onLongPress,
-  onOpenSpotify,
-  onOpenApple,
-  onOpenYoutube,
-}: {
-  item: RoundResult['rankings'][0];
-  index: number;
-  maxPoints: number;
-  isMe: boolean;
-  onLongPress?: () => void;
-  onOpenSpotify: () => void;
-  onOpenApple: () => void;
-  onOpenYoutube: () => void;
-}) {
-  const accent = colors.accent;
-  const progress = useRef(new Animated.Value(0)).current;
-  const fillPct = Math.max(4, (item.points / maxPoints) * 100);
-
-  useEffect(() => {
-    const anim = Animated.timing(progress, {
-      toValue: 1,
-      duration: 800,
-      delay: index * 80,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    });
-    anim.start();
-    return () => anim.stop();
-  }, [progress, index]);
-
-  const barWidth = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0%', `${fillPct}%`],
-  });
-
-  return (
-    <Pressable
-      onLongPress={onLongPress}
-      accessible
-      accessibilityLabel={`Rank ${item.rank}, ${item.song.title} by ${item.song.artist}, submitted by ${item.username}, ${item.points} points`}
-      style={[
-        styles.resultsRow,
-        isMe && { backgroundColor: colors.accentFaint, borderColor: accent + '54' },
-      ]}
-    >
-      <Animated.View
-        style={[
-          styles.resultsBar,
-          {
-            width: barWidth,
-            backgroundColor: isMe ? colors.accentFaint : colors.borderFaint,
-          },
-        ]}
-        pointerEvents="none"
-      />
-      <View style={styles.resultsRowForeground}>
-        <Text style={styles.resultsRank}>{item.rank}</Text>
-        <AlbumArt uri={item.song.cover_url} size={36} borderRadius={6} />
-        <View style={styles.resultsInfo}>
-          <Text style={styles.resultsSong} numberOfLines={1}>
-            {item.song.title}
-          </Text>
-          <View style={styles.resultsMetaRow}>
-            <Text style={styles.resultsUser} numberOfLines={1}>
-              {item.username}
-            </Text>
-            {isMe && <Text style={styles.resultsYouTag}>YOU</Text>}
-          </View>
-          <View style={styles.resultsLinksRow}>
-            <Pressable
-              style={[styles.resultsLinkBtn, { backgroundColor: colors.spotify }]}
-              onPress={onOpenSpotify}
-            >
-              <FontAwesome name="spotify" size={9} color={colors.onAccent} />
-            </Pressable>
-            <Pressable
-              style={[styles.resultsLinkBtn, { backgroundColor: colors.appleMusic }]}
-              onPress={onOpenApple}
-            >
-              <Ionicons name="logo-apple" size={9} color={colors.onAccent} />
-            </Pressable>
-            <Pressable
-              style={[styles.resultsLinkBtn, { backgroundColor: colors.explicitRed }]}
-              onPress={onOpenYoutube}
-            >
-              <Ionicons name="logo-youtube" size={9} color={colors.onAccent} />
-            </Pressable>
-          </View>
-        </View>
-        <LikeButton song={item.song} size={20} style={styles.likeBtnGap} />
-        <PreviewPlayButton
-          previewUrl={item.song.preview_url}
-          deezerId={item.song.deezer_id}
-          songId={`result-${item.song.deezer_id}`}
-        />
-        <Text style={styles.resultsPoints}>{item.points}</Text>
-      </View>
-    </Pressable>
   );
 }
 
