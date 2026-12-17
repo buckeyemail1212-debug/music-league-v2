@@ -23,8 +23,6 @@ export interface LeagueFolderProps {
   members: readonly AvatarStackUser[];
   memberCount?: number;
   artwork?: readonly (ArtworkSource | null | undefined)[];
-  /** With no eligible artwork: member portraits (default), empty, or branded cover. */
-  emptyVariant?: FolderGlassProps['emptyVariant'];
   width?: number;
   geometry?: FolderGlassProps['geometry'];
   mode?: FolderGlassProps['mode'];
@@ -45,7 +43,6 @@ export default function LeagueFolder({
   members,
   memberCount,
   artwork,
-  emptyVariant,
   width,
   geometry,
   mode,
@@ -57,8 +54,6 @@ export default function LeagueFolder({
     <FolderGlass
       width={width}
       artwork={artwork}
-      emptyVariant={emptyVariant}
-      members={members}
       geometry={geometry}
       mode={mode}
       animateArtwork={animateArtwork}

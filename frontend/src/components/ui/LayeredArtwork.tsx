@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -47,10 +47,11 @@ export interface LayeredArtworkProps {
   /** Entrance + count-change animations. Default true. Reduce Motion disables. */
   animated?: boolean;
   /**
-   * With no artwork: render nothing ('hidden', default) or one branded Riff
-   * cover ('branded'). The branded cover is never shown alongside real art.
+   * With no artwork: render nothing ('hidden', default) or the Riff vinyl
+   * cover ('vinyl') in the single-cover slot. The vinyl cover is never shown
+   * alongside real art; the first real cover replaces it in place.
    */
-  emptyBehavior?: 'hidden' | 'branded';
+  emptyBehavior?: 'hidden' | 'vinyl';
   style?: StyleProp<ViewStyle>;
 }
 
@@ -124,7 +125,7 @@ export default function LayeredArtwork({
     <View style={[{ width: W, height: H }, style]} pointerEvents="none">
       {n === 0 && (
         <Cover
-          key="riff-branded-placeholder"
+          key="riff-vinyl-placeholder"
           source={null}
           size={C}
           target={targets[0]}
@@ -176,7 +177,7 @@ function Cover({
   animate,
   delay,
 }: {
-  /** null renders the branded Riff placeholder. */
+  /** null renders the Riff vinyl placeholder cover. */
   source: ArtworkSource | null;
   size: number;
   target: Target;
@@ -254,7 +255,7 @@ function Cover({
       ]}
     >
       {source === null ? (
-        <BrandedCover size={size} radius={inner} />
+        <VinylCover side={size - frame * 2} radius={inner} />
       ) : failed ? (
         <View style={[styles.missing, { borderRadius: inner }]}>
           <Ionicons name="musical-notes" size={size * 0.2} color={colors.textTertiary} />
@@ -273,51 +274,53 @@ function Cover({
   );
 }
 
-/** Riff-branded placeholder cover: purple, wordmark, "Waiting for the music." */
-function BrandedCover({ size, radius }: { size: number; radius: number }) {
+const VINYL = require('../../../assets/images/riff-vinyl.png');
+// The record inside the 1254 × 1254 PNG: diameter ≈ 0.851 of the image, centre
+// offset (−5.5, +11.5) px. Used to centre the disc itself and size it.
+const VINYL_DISC = 0.851;
+const VINYL_DX = -5.5 / 1254;
+const VINYL_DY = 11.5 / 1254;
+/** Disc diameter as a fraction of the cover image area (breathing room). */
+const VINYL_FILL = 0.84;
+
+/**
+ * Pre-start cover: the supplied Riff vinyl PNG, unaltered, centred over a
+ * brand-purple gradient. Fills the same image area as an album cover.
+ */
+function VinylCover({ side, radius }: { side: number; radius: number }) {
+  const img = (side * VINYL_FILL) / VINYL_DISC;
   return (
     <View
-      style={[styles.branded, { borderRadius: radius }]}
+      style={[styles.vinyl, { borderRadius: radius }]}
       accessible
-      accessibilityLabel="Riff. Waiting for the music."
+      accessibilityLabel="Riff. No songs yet."
     >
       <LinearGradient
-        colors={['#8B5CF6', colors.accent, '#5B21B6']}
+        colors={['#9F75F8', colors.accent, '#5B21B6']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
-      {/* Same wordmark treatment as the existing login brand (800 weight,
-          tight tracking), in white on the purple cover. */}
-      <Text
-        style={[styles.brandWordmark, { fontSize: Math.round(size * 0.22), letterSpacing: -size * 0.008 }]}
-        allowFontScaling={false}
-      >
-        Riff
-      </Text>
-      <Text style={[styles.brandLine, { fontSize: Math.max(10, Math.round(size * 0.068)) }]} allowFontScaling={false}>
-        Waiting for the music.
-      </Text>
+      <Image
+        source={VINYL}
+        style={{
+          position: 'absolute',
+          width: img,
+          height: img,
+          left: (side - img) / 2 - VINYL_DX * img,
+          top: (side - img) / 2 - VINYL_DY * img,
+        }}
+        contentFit="contain"
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  branded: {
+  vinyl: {
     flex: 1,
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: colors.accent,
-  },
-  brandWordmark: {
-    color: colors.onAccent,
-    fontWeight: '800',
-  },
-  brandLine: {
-    marginTop: 4,
-    color: colors.onMediaDim,
-    fontWeight: '600',
   },
   cover: {
     position: 'absolute',

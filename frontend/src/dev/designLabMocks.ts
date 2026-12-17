@@ -25,7 +25,7 @@ const PORTRAITS = [
 ];
 
 // 12 mock members in join order. m3, m8 and m11 have no profile photo, to
-// exercise the existing fallback in both the portraits and the avatar stack.
+// exercise the existing fallback in the avatar stack.
 export const MEMBERS: AvatarStackUser[] = [
   { id: 'm1', photo: PORTRAITS[0] },
   { id: 'm2', photo: PORTRAITS[1] },

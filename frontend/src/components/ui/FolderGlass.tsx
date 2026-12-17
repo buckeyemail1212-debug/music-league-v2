@@ -14,7 +14,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { glass } from '../../theme/glass';
 import { useReduceTransparency } from '../../hooks/useReduceTransparency';
 import LayeredArtwork, { type ArtworkSource } from './LayeredArtwork';
-import MemberPortraits, { type PortraitMember } from './MemberPortraits';
 import {
   computeFolderLayout,
   folderFrontPath,
@@ -45,15 +44,6 @@ export interface FolderGlassProps {
   artwork?: readonly (ArtworkSource | null | undefined)[];
   /** Animate artwork entrance and count changes. Default true. */
   animateArtwork?: boolean;
-  /**
-   * With no eligible artwork:
-   *  'members' (default) — members' tall oval portraits (needs `members`)
-   *  'empty'             — nothing behind the glass
-   *  'branded'           — one branded Riff cover
-   */
-  emptyVariant?: 'members' | 'empty' | 'branded';
-  /** League members, for the pre-start portrait artwork. */
-  members?: readonly PortraitMember[];
   /** Proportion overrides (see FOLDER_DEFAULTS). */
   geometry?: Omit<FolderLayoutInput, 'width'>;
   /** Front-panel content; receives the computed layout for text constraints. */
@@ -88,8 +78,6 @@ export default function FolderGlass({
   width: widthProp,
   artwork = [],
   animateArtwork = true,
-  emptyVariant = 'members',
-  members,
   geometry,
   children,
   intensity = 40,
@@ -128,27 +116,14 @@ export default function FolderGlass({
   const fill =
     mode === 'opaque' ? glass.fill.opaque : mode === 'translucent' ? glass.fill.android : FRONT_TINT;
   const content = typeof children === 'function' ? children(L) : children;
-  const hasArtwork = artwork.some((a) => a != null && a !== '');
-  const showPortraits = !hasArtwork && emptyVariant === 'members' && !!members && members.length > 0;
 
   return (
     <View
       style={[widthProp != null ? { width: W } : { alignSelf: 'stretch' }, { height: totalH }, style]}
       onLayout={onOuterLayout}
     >
-      {/* 1. Artwork behind the front panel: member portraits until eligible
-          album art exists, then the album cover composition. */}
-      {showPortraits && (
-        <MemberPortraits
-          members={members!}
-          width={W}
-          height={totalH}
-          top={L.topMargin}
-          baseSize={L.coverSize}
-          animated={animateArtwork}
-          style={styles.artwork}
-        />
-      )}
+      {/* 1. Artwork behind the front panel: the Riff vinyl cover until
+          eligible album art exists, then the album cover composition. */}
       <LayeredArtwork
         sources={artwork}
         coverSize={L.coverSize}
@@ -160,7 +135,7 @@ export default function FolderGlass({
         height={totalH}
         top={L.topMargin}
         animated={animateArtwork}
-        emptyBehavior={emptyVariant === 'branded' ? 'branded' : 'hidden'}
+        emptyBehavior="vinyl"
         style={styles.artwork}
       />
 
