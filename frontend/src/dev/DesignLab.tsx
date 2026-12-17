@@ -32,7 +32,9 @@ import { isEligible, selectFolderArtwork, type ArtworkCandidate, type RoundStatu
 
 const GUTTER = layoutTokens.screenGutter;
 
-type EmptyVariant = 'empty' | 'branded';
+type EmptyVariant = 'members' | 'empty' | 'branded';
+const EMPTY_VARIANTS: EmptyVariant[] = ['members', 'empty', 'branded'];
+const EMPTY_LABELS = ['Portraits', 'A · Empty', 'B · Branded'];
 
 const MODE_LABEL: Record<GlassMode, string> = {
   native: 'NATIVE LIQUID GLASS',
@@ -216,7 +218,7 @@ function FolderSection({ screenW }: { screenW: number }) {
   const [rotation, setRotation] = useState(FOLDER_DEFAULTS.sideRotation);
   const [tabDrop, setTabDrop] = useState(FOLDER_DEFAULTS.tabDropRatio);
   const [coverRatio, setCoverRatio] = useState(FOLDER_DEFAULTS.coverRatio);
-  const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('empty');
+  const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('members');
   const [layers, setLayers] = useState<FolderDebugLayers>({ blur: true, tint: true, sheen: true, edge: true });
 
   const deviceW = preset ?? screenW;
@@ -239,9 +241,9 @@ function FolderSection({ screenW }: { screenW: number }) {
         onChange={(i) => setMode((['auto', 'blur', 'translucent', 'opaque'] as const)[i])}
       />
       <Segmented
-        options={['Empty: A · no artwork', 'Empty: B · branded']}
-        value={emptyVariant === 'empty' ? 0 : 1}
-        onChange={(i) => setEmptyVariant(i === 0 ? 'empty' : 'branded')}
+        options={EMPTY_LABELS}
+        value={EMPTY_VARIANTS.indexOf(emptyVariant)}
+        onChange={(i) => setEmptyVariant(EMPTY_VARIANTS[i])}
       />
       <Text style={styles.caption}>Layer isolation (front glass)</Text>
       <View style={styles.layerRow}>
@@ -345,33 +347,71 @@ function EmptyStateSection({ screenW }: { screenW: number }) {
   const L = computeFolderLayout({ width: W });
   const pillW = Math.min(W, Math.round(L.front.width * 1.08));
   const lg = FOLDER_STATES[0];
+
+  const portraitCases: { count: number; total?: number; caption: string }[] = [
+    { count: 1, caption: '1 member — one upright portrait' },
+    { count: 2, caption: '2 members — overlapping, ±10° outward' },
+    { count: 3, caption: '3 members — one upright row (includes a missing photo)' },
+    { count: 4, caption: '4 members — 3 + 1' },
+    { count: 5, caption: '5 members — 3 + 2' },
+    { count: 6, caption: '6 members — 3 + 3' },
+    { count: 12, caption: '12 members — six portraits; +N only in the avatar stack' },
+  ];
+
   return (
-    <Section title="Empty league: A vs B">
-      {(['empty', 'branded'] as const).map((v) => (
-        <View key={v} style={styles.folderBlock}>
-          <Text style={styles.caption}>
-            {v === 'empty' ? 'A · Completely empty folder' : 'B · Branded Riff cover — "Waiting for the music."'}
-          </Text>
-          <LeagueFolder
-            width={W}
-            name={lg.name}
-            statusLabel={lg.statusLabel}
-            theme={lg.theme}
-            roundLabel={lg.roundLabel}
-            standingLabel={lg.standingLabel}
-            members={lg.members}
-            artwork={[]}
-            emptyVariant={v}
-            style={{ marginHorizontal: GUTTER }}
-          />
-          <LeagueProgressPill width={pillW} placeLabel="" progress={0} points={0} />
-        </View>
-      ))}
-      <Text style={styles.note}>
-        The branded cover uses the same frame and size as a real album cover and is only ever shown when there
-        are no eligible submissions; it leaves as soon as real artwork arrives.
-      </Text>
-    </Section>
+    <>
+      <Section title="Pre-start: member portraits">
+        <Text style={styles.note}>
+          Shown until the league has eligible song artwork. Portraits sit behind the frosted glass; the
+          overflow count stays in the circular avatar stack inside the folder.
+        </Text>
+        {portraitCases.map((c) => {
+          const members = MEMBERS.slice(0, c.count);
+          return (
+            <View key={c.count} style={styles.folderBlock}>
+              <Text style={styles.caption}>{c.caption}</Text>
+              <LeagueFolder
+                width={W}
+                name={c.count === 1 ? 'Just Me For Now' : 'Friday Night Vibes'}
+                statusLabel={lg.statusLabel}
+                theme={lg.theme}
+                roundLabel={lg.roundLabel}
+                standingLabel={lg.standingLabel}
+                members={members}
+                memberCount={c.count}
+                artwork={[]}
+                emptyVariant="members"
+                style={{ marginHorizontal: GUTTER }}
+              />
+              <LeagueProgressPill width={pillW} placeLabel="" progress={0} points={0} />
+            </View>
+          );
+        })}
+      </Section>
+
+      <Section title="Empty league: alternatives A / B">
+        {(['empty', 'branded'] as const).map((v) => (
+          <View key={v} style={styles.folderBlock}>
+            <Text style={styles.caption}>
+              {v === 'empty' ? 'A · Completely empty folder' : 'B · Branded Riff cover — "Waiting for the music."'}
+            </Text>
+            <LeagueFolder
+              width={W}
+              name={lg.name}
+              statusLabel={lg.statusLabel}
+              theme={lg.theme}
+              roundLabel={lg.roundLabel}
+              standingLabel={lg.standingLabel}
+              members={lg.members}
+              artwork={[]}
+              emptyVariant={v}
+              style={{ marginHorizontal: GUTTER }}
+            />
+            <LeagueProgressPill width={pillW} placeLabel="" progress={0} points={0} />
+          </View>
+        ))}
+      </Section>
+    </>
   );
 }
 
@@ -392,7 +432,7 @@ const TOTAL_ROUNDS = 8;
 
 function PersistenceSection({ screenW }: { screenW: number }) {
   const [sim, setSim] = useState<SimState>(SIM_START);
-  const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('empty');
+  const [emptyVariant, setEmptyVariant] = useState<EmptyVariant>('members');
   const W = screenW - GUTTER * 2;
 
   // Candidates carry their round's *current* status, so advancing the round
@@ -438,8 +478,9 @@ function PersistenceSection({ screenW }: { screenW: number }) {
   return (
     <Section title="Artwork persistence (mock)">
       <Text style={styles.note}>
-        Shows the 3 most recent eligible submissions across the league. Songs become eligible when their round
-        opens voting (anonymous) — never during the submission phase. A new round keeps the existing artwork.
+        Starts with member portraits. Shows the 3 most recent eligible submissions across the league once any
+        exist. Songs become eligible when their round opens voting (anonymous) — never during the submission
+        phase. A new round keeps the existing artwork. Try: + New submission → Open voting.
       </Text>
       <View style={styles.simStatus}>
         <Text style={styles.simStatusText}>
@@ -465,9 +506,9 @@ function PersistenceSection({ screenW }: { screenW: number }) {
         </Pressable>
       </View>
       <Segmented
-        options={['Empty: A', 'Empty: B']}
-        value={emptyVariant === 'empty' ? 0 : 1}
-        onChange={(i) => setEmptyVariant(i === 0 ? 'empty' : 'branded')}
+        options={EMPTY_LABELS}
+        value={EMPTY_VARIANTS.indexOf(emptyVariant)}
+        onChange={(i) => setEmptyVariant(EMPTY_VARIANTS[i])}
       />
       <LeagueFolder
         width={W}
@@ -476,8 +517,7 @@ function PersistenceSection({ screenW }: { screenW: number }) {
         theme={`Mock theme for round ${sim.round}`}
         roundLabel={`Round ${sim.round} of ${TOTAL_ROUNDS}`}
         standingLabel={`${sim.subs.length} total submissions`}
-        members={MEMBERS.slice(0, 4)}
-        memberCount={6}
+        members={MEMBERS.slice(0, 5)}
         artwork={artwork}
         emptyVariant={emptyVariant}
         style={{ marginHorizontal: GUTTER }}

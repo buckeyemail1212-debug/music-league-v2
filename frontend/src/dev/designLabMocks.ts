@@ -12,24 +12,33 @@ export const COVERS = [
 
 export const BACKDROP = require('../../assets/dev/design-lab/backdrop.jpg');
 
-const AVATARS = [
-  require('../../assets/dev/design-lab/avatar-1.jpg'),
-  require('../../assets/dev/design-lab/avatar-2.jpg'),
-  require('../../assets/dev/design-lab/avatar-3.jpg'),
-  require('../../assets/dev/design-lab/avatar-4.jpg'),
-  require('../../assets/dev/design-lab/avatar-5.jpg'),
-  require('../../assets/dev/design-lab/avatar-6.jpg'),
+const PORTRAITS = [
+  require('../../assets/dev/design-lab/portrait-1.jpg'),
+  require('../../assets/dev/design-lab/portrait-2.jpg'),
+  require('../../assets/dev/design-lab/portrait-3.jpg'),
+  require('../../assets/dev/design-lab/portrait-4.jpg'),
+  require('../../assets/dev/design-lab/portrait-5.jpg'),
+  require('../../assets/dev/design-lab/portrait-6.jpg'),
+  require('../../assets/dev/design-lab/portrait-7.jpg'),
+  require('../../assets/dev/design-lab/portrait-8.jpg'),
+  require('../../assets/dev/design-lab/portrait-9.jpg'),
 ];
 
-// Mix of photos and photo-less members (shows the existing fallback).
+// 12 mock members in join order. m3, m8 and m11 have no profile photo, to
+// exercise the existing fallback in both the portraits and the avatar stack.
 export const MEMBERS: AvatarStackUser[] = [
-  { id: 'm1', photo: AVATARS[0] },
-  { id: 'm2', photo: AVATARS[1] },
+  { id: 'm1', photo: PORTRAITS[0] },
+  { id: 'm2', photo: PORTRAITS[1] },
   { id: 'm3', photo: null },
-  { id: 'm4', photo: AVATARS[2] },
-  { id: 'm5', photo: AVATARS[3] },
-  { id: 'm6', photo: AVATARS[4] },
-  { id: 'm7', photo: AVATARS[5] },
+  { id: 'm4', photo: PORTRAITS[2] },
+  { id: 'm5', photo: PORTRAITS[3] },
+  { id: 'm6', photo: PORTRAITS[4] },
+  { id: 'm7', photo: PORTRAITS[5] },
+  { id: 'm8', photo: null },
+  { id: 'm9', photo: PORTRAITS[6] },
+  { id: 'm10', photo: PORTRAITS[7] },
+  { id: 'm11', photo: null },
+  { id: 'm12', photo: PORTRAITS[8] },
 ];
 
 export interface MockLeague {
