@@ -1,20 +1,14 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type LayoutChangeEvent,
-  type ListRenderItemInfo,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type ListRenderItemInfo } from 'react-native';
 import Animated, {
   Easing,
   Extrapolation,
   interpolate,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withTiming,
@@ -71,6 +65,8 @@ export interface LeaderboardTuning {
   glowSpread: number;
   /** Scroll distance over which the vinyl shrinks (pt). */
   shrinkDistance: number;
+  /** How far beyond the record the list fades out, × diameter (follows the curve). */
+  fadeReach: number;
 }
 
 export const LEADERBOARD_DEFAULTS: LeaderboardTuning = {
@@ -86,6 +82,7 @@ export const LEADERBOARD_DEFAULTS: LeaderboardTuning = {
   glowOpacity: 0.5,
   glowSpread: 0.32,
   shrinkDistance: 220,
+  fadeReach: 0.22,
 };
 
 /**
@@ -98,12 +95,37 @@ export const LEADERBOARD_DEFAULTS: LeaderboardTuning = {
  *  - Units and captions: 12 / medium (500) / tertiary grey.
  */
 export const LEADERBOARD_TYPE = {
-  display: { fontWeight: '800' as const, letterSpacing: -1.6, color: colors.textPrimary },
-  control: { fontSize: 15, fontWeight: '600' as const, color: colors.textPrimary },
-  name: { fontSize: 16, lineHeight: 21, fontWeight: '600' as const, color: colors.textPrimary },
-  rank: { fontWeight: '500' as const, color: colors.textSecondary, fontVariant: ['tabular-nums' as const] },
-  points: { fontWeight: '700' as const, color: colors.textPrimary, fontVariant: ['tabular-nums' as const] },
-  unit: { fontSize: 12, fontWeight: '500' as const, color: colors.textTertiary },
+  display: {
+    fontWeight: '800' as const,
+    letterSpacing: -1.6,
+    color: colors.textPrimary,
+  },
+  control: {
+    fontSize: 15,
+    fontWeight: '600' as const,
+    color: colors.textPrimary,
+  },
+  name: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '600' as const,
+    color: colors.textPrimary,
+  },
+  rank: {
+    fontWeight: '500' as const,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums' as const],
+  },
+  points: {
+    fontWeight: '700' as const,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums' as const],
+  },
+  unit: {
+    fontSize: 12,
+    fontWeight: '500' as const,
+    color: colors.textTertiary,
+  },
 };
 
 /** 01, 02 … 99, then 100, 101 … (server ranks, so ties share a number). */
@@ -146,7 +168,16 @@ const LeaderboardRow = memo(function LeaderboardRow({
       >
         {formatRank(item.rank)}
       </Text>
-      <View style={[styles.avatar, { width: t.avatarSize, height: t.avatarSize, borderRadius: t.avatarRadius }]}>
+      <View
+        style={[
+          styles.avatar,
+          {
+            width: t.avatarSize,
+            height: t.avatarSize,
+            borderRadius: t.avatarRadius,
+          },
+        ]}
+      >
         {item.avatar_url != null && item.avatar_url !== '' ? (
           <Image
             source={typeof item.avatar_url === 'number' ? item.avatar_url : { uri: item.avatar_url }}
@@ -169,97 +200,49 @@ const LeaderboardRow = memo(function LeaderboardRow({
 });
 
 /* ------------------------------------------------------------------ */
-/* Frosted-glass scope menu                                             */
+/* Vinyl geometry (shared by the record and the content fade)           */
 /* ------------------------------------------------------------------ */
 
-export function ScopeMenu({
-  scope,
-  onChange,
-}: {
-  scope: LeaderboardScope;
-  onChange: (s: LeaderboardScope) => void;
-}) {
-  const reduceMotion = useReducedMotion();
-  const triggerRef = useRef<View>(null);
-  const [mounted, setMounted] = useState(false);
-  const [anchor, setAnchor] = useState({ x: GUTTER, y: 120 });
-  const p = useSharedValue(0);
-  const dur = reduceMotion ? 0 : 1;
-
-  const open = () => {
-    haptic('tap');
-    triggerRef.current?.measureInWindow((x, y, _w, h) => {
-      setAnchor({ x, y: y + h + 8 });
-      setMounted(true);
-      p.value = withTiming(1, { duration: 220 * dur, easing: Easing.out(Easing.cubic) });
-    });
+function vinylGeometry(W: number, H: number, t: LeaderboardTuning) {
+  const D = W * t.vinylSize;
+  return {
+    D,
+    kMin: Math.min(1, t.vinylMin / t.vinylSize),
+    cx: W - D / 2 + t.vinylOff * D,
+    cy: H - D / 2 + t.vinylOff * D,
   };
-  const close = useCallback(() => {
-    p.value = withTiming(0, { duration: 150 * dur, easing: Easing.in(Easing.quad) }, (done) => {
-      if (done) runOnJS(setMounted)(false);
-    });
-  }, [dur, p]);
+}
 
-  const choose = (s: LeaderboardScope) => {
-    haptic('selection');
-    if (s !== scope) onChange(s);
-    close();
-  };
+/**
+ * Record scale for the current scroll position, on the UI thread. Starts at
+ * full size at the top of the page (every visit) and shrinks continuously
+ * from the first point of scroll; scrolling back restores it. Reduce Motion:
+ * no continuous scaling — the record fades out and back in at the small
+ * size once scrolling begins (see `useVinylProgress`).
+ */
+function useVinylScale(scrollY: SharedValue<number>, kMin: number, distance: number, rm: SharedValue<number> | null) {
+  return useDerivedValue(() => {
+    if (rm) return rm.value < 0.5 ? 1 : kMin;
+    return interpolate(scrollY.value, [0, Math.max(1, distance)], [1, kMin], Extrapolation.CLAMP);
+  });
+}
 
-  const chevronStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${p.value * 180}deg` }] }));
-  const menuStyle = useAnimatedStyle(() => ({
-    opacity: p.value,
-    transform: [{ translateY: (1 - p.value) * -8 }, { scale: 0.92 + 0.08 * p.value }],
-  }));
-
-  return (
-    <>
-      <View ref={triggerRef} collapsable={false} style={styles.triggerWrap}>
-        <Pressable
-          onPress={open}
-          accessibilityRole="button"
-          accessibilityLabel={`Showing ${SCOPE_LABELS[scope]}. Change filter`}
-          accessibilityState={{ expanded: mounted }}
-        >
-          <GlassSurface radius={999} tint="light" shadow="sm" interactive contentStyle={styles.trigger}>
-            <Text style={LEADERBOARD_TYPE.control}>{SCOPE_LABELS[scope]}</Text>
-            <Animated.View style={chevronStyle}>
-              <Ionicons name="chevron-down" size={15} color={colors.textSecondary} />
-            </Animated.View>
-          </GlassSurface>
-        </Pressable>
-      </View>
-
-      <Modal visible={mounted} transparent animationType="none" onRequestClose={close} statusBarTranslucent>
-        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close filter menu" />
-        <Animated.View style={[styles.menu, { left: anchor.x, top: anchor.y }, menuStyle]}>
-          <GlassSurface radius={18} tint="light" shadow="md">
-            {SCOPES.map((s, i) => {
-              const active = s === scope;
-              return (
-                <Pressable
-                  key={s}
-                  onPress={() => choose(s)}
-                  style={({ pressed }) => [styles.option, i > 0 && styles.optionSep, pressed && styles.optionPressed]}
-                  accessibilityRole="menuitem"
-                  accessibilityState={{ selected: active }}
-                >
-                  <View style={styles.check}>
-                    {active && <Ionicons name="checkmark" size={17} color={colors.accent} />}
-                  </View>
-                  <Text style={[LEADERBOARD_TYPE.control, active && styles.optionActive]}>{SCOPE_LABELS[s]}</Text>
-                </Pressable>
-              );
-            })}
-          </GlassSurface>
-        </Animated.View>
-      </Modal>
-    </>
+/** Reduce Motion only: 0 at the top, 1 once scrolled, crossed with a short fade. */
+function useReduceMotionSwap(scrollY: SharedValue<number>, enabled: boolean) {
+  const target = useDerivedValue(() => (scrollY.value > 4 ? 1 : 0));
+  const progress = useSharedValue(0);
+  useAnimatedReaction(
+    () => target.value,
+    (v, prev) => {
+      if (enabled && v !== prev) progress.value = withTiming(v, { duration: 220 });
+    },
+    [enabled],
   );
+  return enabled ? progress : null;
 }
 
 /* ------------------------------------------------------------------ */
-/* Signature vinyl (scroll-linked)                                      */
+/* Signature vinyl                                                      */
 /* ------------------------------------------------------------------ */
 
 // Approved Riff vinyl asset (same file the empty league folders use). The
@@ -270,59 +253,48 @@ const VINYL_DX = -5.5 / 1254;
 const VINYL_DY = 11.5 / 1254;
 
 /**
- * Decorative record in the bottom-right corner, behind the list and the tab
- * bar. Its size is driven straight from the scroll position on the UI thread
- * (no React renders while scrolling): it scales about the screen's
- * bottom-right corner, so it stays anchored there and keeps the same share
- * off-screen. Reduce Motion: stays at its small size.
+ * Decorative record anchored to the bottom-right corner (a share of it past
+ * the right and bottom edges). Drawn above the list but never in the layout
+ * flow and never touchable; the floating tab bar stays above it.
  *
- * The shrink completes within the list's own scroll range, so by the end of
- * any scrollable list every row sits clear of the (small) record; a list too
- * short to scroll whose last rows would reach the large record starts small.
+ * Layers, bottom to top, all in one transformed view so they move together:
+ *  1. a soft white radial fade that dissolves rows as they approach the
+ *     record (invisible on the white page; follows the record's curve);
+ *  2. the purple glow;
+ *  3. the approved vinyl image.
+ * It scales about the screen's bottom-right corner, so it stays anchored
+ * there, keeps the same share off-screen, and the fade shrinks with it —
+ * rows reappear as the record gets smaller.
  */
-export function LeaderboardVinyl({
-  scrollY,
+function LeaderboardVinyl({
+  scale,
+  rm,
   width: W,
   height: H,
   t,
-  range,
-  startSmall = false,
 }: {
-  scrollY: SharedValue<number>;
+  scale: SharedValue<number>;
+  rm: SharedValue<number> | null;
   width: number;
   height: number;
   t: LeaderboardTuning;
-  /** Scroll distance for the full shrink (≤ the list's scroll range, so the end of any list is reached small). */
-  range: number;
-  /** Start at the small size (a list that can't scroll but would reach the large record). */
-  startSmall?: boolean;
 }) {
-  const reduceMotion = useReducedMotion();
-  const D = W * t.vinylSize;
-  const kMin = Math.min(1, t.vinylMin / t.vinylSize);
-  const G = D * (1 + 2 * t.glowSpread); // glow box
-  const cx = W - D / 2 + t.vinylOff * D;
-  const cy = H - D / 2 + t.vinylOff * D;
+  const { D, kMin, cx, cy } = vinylGeometry(W, H, t);
+  const G = D * (1 + 2 * t.glowSpread); // glow diameter
+  const F = D * (1 + 2 * t.fadeReach); // content-fade diameter
+  const S = Math.max(G, F); // box (centred on the record)
   const img = D / VINYL_DISC;
+  const fadeInner = D / F; // fully white up to the record's edge
 
   const boxStyle = useAnimatedStyle(() => {
-    const k =
-      reduceMotion || startSmall
-        ? kMin
-        : range <= 0
-          ? 1
-          : interpolate(scrollY.value, [0, range], [1, kMin], Extrapolation.CLAMP);
+    const k = scale.value;
     return {
+      opacity: rm ? Math.abs(1 - 2 * rm.value) : 1,
       transform: [{ translateX: (1 - k) * (W - cx) }, { translateY: (1 - k) * (H - cy) }, { scale: k }],
     };
   });
   const glowStyle = useAnimatedStyle(() => ({
-    opacity:
-      reduceMotion || startSmall
-        ? 0.6
-        : range <= 0
-          ? 1
-          : interpolate(scrollY.value, [0, range], [1, 0.6], Extrapolation.CLAMP),
+    opacity: kMin >= 1 ? 1 : interpolate(scale.value, [kMin, 1], [0.6, 1], Extrapolation.CLAMP),
   }));
 
   if (H <= 0) return null;
@@ -331,15 +303,35 @@ export function LeaderboardVinyl({
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.vinylBox, { left: cx - G / 2, top: cy - G / 2, width: G, height: G }, boxStyle]}
+      style={[styles.abs, { left: cx - S / 2, top: cy - S / 2, width: S, height: S }, boxStyle]}
     >
-      <Animated.View style={[StyleSheet.absoluteFill, glowStyle]}>
+      <Svg width={S} height={S} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <RadialGradient id="lbFade" cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor={colors.bg} stopOpacity={1} />
+            <Stop offset={String(fadeInner)} stopColor={colors.bg} stopOpacity={1} />
+            <Stop offset={String(fadeInner + (1 - fadeInner) * 0.35)} stopColor={colors.bg} stopOpacity={0.8} />
+            <Stop offset={String(fadeInner + (1 - fadeInner) * 0.7)} stopColor={colors.bg} stopOpacity={0.34} />
+            <Stop offset="1" stopColor={colors.bg} stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Circle cx={S / 2} cy={S / 2} r={F / 2} fill="url(#lbFade)" />
+      </Svg>
+      <Animated.View style={[styles.abs, { left: (S - G) / 2, top: (S - G) / 2, width: G, height: G }, glowStyle]}>
         <Svg width={G} height={G}>
           <Defs>
             <RadialGradient id="lbGlow" cx="50%" cy="50%" r="50%">
               <Stop offset="0" stopColor={colors.accent} stopOpacity={t.glowOpacity} />
-              <Stop offset={String(0.5 / (1 + 2 * t.glowSpread))} stopColor={colors.accent} stopOpacity={t.glowOpacity} />
-              <Stop offset={String((0.5 + t.glowSpread * 0.45) / (1 + 2 * t.glowSpread))} stopColor="#A78BFA" stopOpacity={t.glowOpacity * 0.45} />
+              <Stop
+                offset={String(0.5 / (1 + 2 * t.glowSpread))}
+                stopColor={colors.accent}
+                stopOpacity={t.glowOpacity}
+              />
+              <Stop
+                offset={String((0.5 + t.glowSpread * 0.45) / (1 + 2 * t.glowSpread))}
+                stopColor="#A78BFA"
+                stopOpacity={t.glowOpacity * 0.45}
+              />
               <Stop offset="1" stopColor="#A78BFA" stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -352,12 +344,103 @@ export function LeaderboardVinyl({
           position: 'absolute',
           width: img,
           height: img,
-          left: G / 2 - img / 2 - VINYL_DX * img,
-          top: G / 2 - img / 2 - VINYL_DY * img,
+          left: S / 2 - img / 2 - VINYL_DX * img,
+          top: S / 2 - img / 2 - VINYL_DY * img,
         }}
         contentFit="contain"
       />
     </Animated.View>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Filter: glass pill + compact glass dropdown                          */
+/* ------------------------------------------------------------------ */
+
+function ScopeTrigger({
+  scope,
+  open,
+  progress,
+  onPress,
+  triggerRef,
+}: {
+  scope: LeaderboardScope;
+  open: boolean;
+  progress: SharedValue<number>;
+  onPress: () => void;
+  triggerRef: React.RefObject<View | null>;
+}) {
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${progress.value * 180}deg` }],
+  }));
+  return (
+    <View ref={triggerRef} collapsable={false} style={styles.triggerWrap}>
+      <Pressable
+        onPress={onPress}
+        hitSlop={6}
+        accessibilityRole="button"
+        accessibilityLabel={`Showing ${SCOPE_LABELS[scope]}. Change filter`}
+        accessibilityState={{ expanded: open }}
+      >
+        {/* Not `interactive`: native interactive glass handles touches itself. */}
+        <GlassSurface radius={999} tint="light" shadow="sm" contentStyle={styles.trigger} pointerEvents="none">
+          <Text style={LEADERBOARD_TYPE.control}>{SCOPE_LABELS[scope]}</Text>
+          <Animated.View style={chevronStyle}>
+            <Ionicons name="chevron-down" size={15} color={colors.textSecondary} />
+          </Animated.View>
+        </GlassSurface>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Dropdown rendered at page level (above the list, the fade and the record). */
+function ScopeDropdown({
+  scope,
+  anchor,
+  progress,
+  onChoose,
+  onDismiss,
+}: {
+  scope: LeaderboardScope;
+  anchor: { x: number; y: number };
+  progress: SharedValue<number>;
+  onChoose: (s: LeaderboardScope) => void;
+  onDismiss: () => void;
+}) {
+  const menuStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ translateY: (1 - progress.value) * -6 }, { scale: 0.94 + 0.06 * progress.value }],
+  }));
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      {/* Tap outside to dismiss (also stops the list scrolling underneath). */}
+      <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} accessibilityLabel="Close filter menu" />
+      <Animated.View style={[styles.menu, { left: anchor.x, top: anchor.y }, menuStyle]} accessibilityViewIsModal>
+        {/* Glass is a background layer only, so nothing native sits between
+            the finger and the option buttons. */}
+        <GlassSurface radius={16} tint="light" shadow="md" style={StyleSheet.absoluteFill} pointerEvents="none" />
+        <View style={styles.menuOptions}>
+          {SCOPES.map((s, i) => {
+            const active = s === scope;
+            return (
+              <Pressable
+                key={s}
+                onPress={() => onChoose(s)}
+                style={({ pressed }) => [styles.option, i > 0 && styles.optionSep, pressed && styles.optionPressed]}
+                accessibilityRole="menuitem"
+                accessibilityState={{ selected: active }}
+              >
+                <View style={styles.check}>
+                  {active && <Ionicons name="checkmark" size={17} color={colors.accent} />}
+                </View>
+                <Text style={[LEADERBOARD_TYPE.control, active && styles.optionActive]}>{SCOPE_LABELS[s]}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -393,18 +476,55 @@ export default function LeaderboardPage({
   tuning,
 }: LeaderboardPageProps) {
   const t: LeaderboardTuning = { ...LEADERBOARD_DEFAULTS, ...tuning };
+  const reduceMotion = useReducedMotion();
   const [H, setH] = useState(0);
-  const [contentH, setContentH] = useState(0);
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
   });
+  const { kMin } = vinylGeometry(width, H, t);
+  const rm = useReduceMotionSwap(scrollY, reduceMotion);
+  const scale = useVinylScale(scrollY, kMin, t.shrinkDistance, rm);
 
-  // Back at the top when the list changes (filter switch).
+  // Back at the top (record full size) when the filter changes.
   const listRef = useRef<Animated.FlatList<LeaderboardRowData>>(null);
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [scope]);
+
+  // Filter dropdown.
+  const pageRef = useRef<View>(null);
+  const triggerRef = useRef<View>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [anchor, setAnchor] = useState({ x: GUTTER, y: 0 });
+  const menuP = useSharedValue(0);
+  const dur = reduceMotion ? 0 : 1;
+  const openMenu = () => {
+    haptic('tap');
+    const page = pageRef.current;
+    const trig = triggerRef.current;
+    if (!page || !trig) return;
+    page.measureInWindow((px, py) => {
+      trig.measureInWindow((x, y, _w, h) => {
+        setAnchor({ x: x - px, y: y - py + h + 8 });
+        setMenuOpen(true);
+        menuP.value = withTiming(1, {
+          duration: 200 * dur,
+          easing: Easing.out(Easing.cubic),
+        });
+      });
+    });
+  };
+  const closeMenu = useCallback(() => {
+    menuP.value = withTiming(0, { duration: 140 * dur, easing: Easing.in(Easing.quad) }, (done) => {
+      if (done) runOnJS(setMenuOpen)(false);
+    });
+  }, [dur, menuP]);
+  const choose = (s: LeaderboardScope) => {
+    haptic('selection');
+    if (s !== scope) onScopeChange(s);
+    closeMenu();
+  };
 
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<LeaderboardRowData>) => (
@@ -414,17 +534,23 @@ export default function LeaderboardPage({
     [viewerId, onOpenProfile, JSON.stringify(t)],
   );
 
-  // Layout-only values (recomputed when the list or size changes, never per frame).
-  const maxScroll = Math.max(0, contentH - H);
-  const listEnd = contentH - bottomClearance; // bottom of the last row, at rest
-  const vinylTop = H - width * t.vinylSize * (1 - t.vinylOff);
+  // Extra scroll room belongs after the last entry: enough that the record
+  // can always shrink fully, and that the last row can rise clear of the
+  // small record and its fade (plus the floating tab bar).
+  const smallVisible = width * t.vinylMin * (1 - t.vinylOff) + width * t.vinylMin * t.fadeReach;
+  const bottomPad = Math.max(bottomClearance, Math.ceil(smallVisible) + 16);
+  const minContent = H > 0 ? H + t.shrinkDistance : 0;
 
   const header = (
     <View style={styles.header}>
-      <Text style={[LEADERBOARD_TYPE.display, { fontSize: t.titleSize, lineHeight: Math.round(t.titleSize * 1.08) }]} accessibilityRole="header">
+      <Text
+        style={[LEADERBOARD_TYPE.display, { fontSize: t.titleSize, lineHeight: Math.round(t.titleSize * 1.08) }]}
+        accessibilityRole="header"
+      >
         Leaderboard
       </Text>
-      <ScopeMenu scope={scope} onChange={onScopeChange} />
+      <View style={styles.headerGap} />
+      <ScopeTrigger scope={scope} open={menuOpen} progress={menuP} onPress={openMenu} triggerRef={triggerRef} />
     </View>
   );
 
@@ -434,7 +560,16 @@ export default function LeaderboardPage({
         {Array.from({ length: 9 }, (_, i) => (
           <View key={i} style={[styles.row, { paddingVertical: t.rowSpacing }]}>
             <View style={[styles.skel, { width: 22, height: 14 }]} />
-            <View style={[styles.skel, { width: t.avatarSize, height: t.avatarSize, borderRadius: t.avatarRadius }]} />
+            <View
+              style={[
+                styles.skel,
+                {
+                  width: t.avatarSize,
+                  height: t.avatarSize,
+                  borderRadius: t.avatarRadius,
+                },
+              ]}
+            />
             <View style={[styles.skel, { flex: 1, height: 14 }]} />
             <View style={[styles.skel, { width: 34, height: 14 }]} />
           </View>
@@ -445,17 +580,16 @@ export default function LeaderboardPage({
     );
 
   return (
-    <View style={styles.page} onLayout={(e: LayoutChangeEvent) => setH(Math.round(e.nativeEvent.layout.height))}>
-      <LeaderboardVinyl
-        scrollY={scrollY}
-        width={width}
-        height={H}
-        t={t}
-        range={Math.min(t.shrinkDistance, maxScroll)}
-        startSmall={maxScroll <= 0 && listEnd > vinylTop}
-      />
+    <View
+      ref={pageRef}
+      collapsable={false}
+      style={styles.page}
+      onLayout={(e: LayoutChangeEvent) => setH(Math.round(e.nativeEvent.layout.height))}
+    >
+      {/* The list: the only thing in the layout flow. */}
       <Animated.FlatList
         ref={listRef}
+        style={styles.fill}
         data={entries ?? []}
         keyExtractor={(item) => item.user_id}
         renderItem={renderItem}
@@ -463,37 +597,88 @@ export default function LeaderboardPage({
         ListEmptyComponent={empty}
         onScroll={onScroll}
         scrollEventThrottle={16}
-        onContentSizeChange={(_w: number, h: number) => setContentH(Math.round(h))}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingTop: topInset, paddingBottom: bottomClearance }}
+        // Explicit: no automatic safe-area insets; the top inset is ours.
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        contentContainerStyle={{
+          paddingTop: topInset,
+          paddingBottom: bottomPad,
+          minHeight: minContent,
+        }}
       />
+      {/* Content fade + glow + record (absolute, untouchable). */}
+      <LeaderboardVinyl scale={scale} rm={rm} width={width} height={H} t={t} />
       <TopSafeAreaBlur topInset={topInset} />
+      {/* Top layer: the filter menu. */}
+      {menuOpen && (
+        <ScopeDropdown scope={scope} anchor={anchor} progress={menuP} onChoose={choose} onDismiss={closeMenu} />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bg, overflow: 'hidden' },
-  header: { paddingHorizontal: GUTTER, paddingTop: 18, paddingBottom: 18, gap: 16 },
+  fill: { flex: 1 },
+  abs: { position: 'absolute' },
+  header: { paddingHorizontal: GUTTER, paddingTop: 18, paddingBottom: 10 },
+  headerGap: { height: 16 },
   triggerWrap: { alignSelf: 'flex-start' },
-  trigger: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 16 },
-  menu: { position: 'absolute', width: 224 },
-  option: { flexDirection: 'row', alignItems: 'center', height: 48, paddingRight: 16 },
-  optionSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(60,60,67,0.18)' },
+  trigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 38,
+    paddingHorizontal: 16,
+  },
+  menu: { position: 'absolute', width: 220 },
+  menuOptions: { borderRadius: 16, overflow: 'hidden' },
+  option: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 46,
+    paddingRight: 16,
+  },
+  optionSep: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(60,60,67,0.18)',
+  },
   optionPressed: { backgroundColor: 'rgba(120,120,128,0.12)' },
   optionActive: { color: colors.accent },
   check: { width: 40, alignItems: 'center' },
 
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, gap: 12 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: GUTTER,
+    gap: 12,
+  },
   pressed: { opacity: 0.6 },
   rank: {},
-  avatar: { overflow: 'hidden', backgroundColor: colors.surface3, alignItems: 'center', justifyContent: 'center' },
+  avatar: {
+    overflow: 'hidden',
+    backgroundColor: colors.surface3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   name: { flex: 1, minWidth: 0, flexShrink: 1 },
-  pointsWrap: { flexDirection: 'row', alignItems: 'baseline', gap: 3, marginLeft: 8 },
+  pointsWrap: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 3,
+    marginLeft: 8,
+  },
   unit: { marginLeft: 1 },
   accent: { color: colors.accent },
 
   skel: { backgroundColor: colors.surface3, borderRadius: 6 },
-  empty: { marginTop: 40, paddingHorizontal: 40, textAlign: 'center', fontSize: 15, lineHeight: 21, color: colors.textSecondary },
-  vinylBox: { position: 'absolute' },
+  empty: {
+    marginTop: 40,
+    paddingHorizontal: 40,
+    textAlign: 'center',
+    fontSize: 15,
+    lineHeight: 21,
+    color: colors.textSecondary,
+  },
 });

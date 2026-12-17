@@ -136,6 +136,7 @@ const STEPPERS: Num[] = [
   { key: 'glowOpacity', label: 'Glow intensity', step: 0.05, min: 0, max: 1 },
   { key: 'glowSpread', label: 'Glow spread', step: 0.04, min: 0.04, max: 0.7 },
   { key: 'shrinkDistance', label: 'Scroll to shrink', step: 20, min: 40, max: 600, fmt: pt },
+  { key: 'fadeReach', label: 'Content fade reach', step: 0.02, min: 0, max: 0.5 },
 ];
 
 export function LeaderboardLabSection({
