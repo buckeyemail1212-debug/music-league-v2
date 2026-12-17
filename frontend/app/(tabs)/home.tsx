@@ -40,6 +40,11 @@ import CreateJoinSheet from '../../src/components/CreateJoinSheet';
 import StoriesRing from '../../src/components/StoriesRing';
 import { FLOATING_NAV_CLEARANCE } from './_layout';
 
+// TEMPORARY dev-only Design Lab entry. `__DEV__` is the literal `false` in
+// production, so Metro drops this require and the button never ships.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const DevLabButton: React.ComponentType | null = __DEV__ ? require('../../src/dev/DevLabButton').default : null;
+
 const getGreeting = () => {
   const h = new Date().getHours();
   if (h < 12) return 'Good morning';
@@ -664,6 +669,8 @@ export default function HomeScreen() {
         visible={createSheetOpen}
         onClose={() => setCreateSheetOpen(false)}
       />
+
+      {DevLabButton ? <DevLabButton /> : null}
     </SafeAreaView>
   );
 }
