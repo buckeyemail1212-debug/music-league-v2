@@ -7,7 +7,7 @@
 // show a toast instead.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import ConfettiCannon from 'react-native-confetti-cannon';
 import { colors } from '../theme/colors';
@@ -23,7 +23,6 @@ import {
   type VinylResultEntry,
 } from '../components/results/VinylResults';
 import { RESULTS_SETS, type ResultsMockSet } from './resultsMocks';
-import { COVERS } from './designLabMocks';
 
 const WIDTHS = [
   { label: 'Device', w: null as number | null },
@@ -72,8 +71,7 @@ function MockPlay({ id, playingId, onPress }: { id: string; playingId: string | 
 interface PreviewConfig {
   set: ResultsMockSet;
   tuning: VinylLayoutTuning;
-  expandMode: 'single' | 'multiple';
-  firstExpanded: boolean;
+  glowSource: 'artwork' | 'brand';
   width: number | null;
 }
 
@@ -120,24 +118,25 @@ function PreviewScreen({ cfg, onClose }: { cfg: PreviewConfig; onClose: () => vo
   const onOpenProfile = useCallback((e: VinylResultEntry) => say(`Would open @${e.submitter.username}'s profile`), [say]);
   const onReport = useCallback((e: VinylResultEntry) => say(`Would open “Report this song” for ${e.title}`), [say]);
 
-  const first = cfg.set.entries[0];
   return (
     <View style={styles.previewRoot}>
-      <SafeAreaView edges={['top']} style={[styles.previewFrame, { width: W }]}>
-        <ResultsHeader
-          roundNumber={cfg.set.roundNumber}
-          theme={cfg.set.theme}
-          statusLabel="Completed"
-          onBack={onClose}
-        />
+      <View style={[styles.previewFrame, { width: W }]}>
         <View style={styles.clip}>
           <VinylResultsList
-            key={`${cfg.set.key}-${cfg.firstExpanded}-${cfg.expandMode}`}
+            key={cfg.set.key}
             entries={cfg.set.entries}
             width={W}
             tuning={cfg.tuning}
-            expandMode={cfg.expandMode}
-            initialExpanded={cfg.firstExpanded && first ? [first.id] : []}
+            glowSource={cfg.glowSource}
+            header={
+              <ResultsHeader
+                roundNumber={cfg.set.roundNumber}
+                theme={cfg.set.theme}
+                statusLabel="Completed"
+                onBack={onClose}
+                topInset={insets.top}
+              />
+            }
             renderLike={renderLike}
             renderPlay={renderPlay}
             onOpenService={onOpenService}
@@ -155,7 +154,7 @@ function PreviewScreen({ cfg, onClose }: { cfg: PreviewConfig; onClose: () => vo
             }
           />
         </View>
-      </SafeAreaView>
+      </View>
 
       {/* Existing confetti: same cannon settings, never blocks touches. */}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -207,8 +206,7 @@ export function ResultsLabSection({
 }) {
   const [setIdx, setSetIdx] = useState(0);
   const [tuning, setTuning] = useState<VinylLayoutTuning>(VINYL_LAYOUT_DEFAULTS);
-  const [expandMode, setExpandMode] = useState<'single' | 'multiple'>('single');
-  const [firstExpanded, setFirstExpanded] = useState(false);
+  const [glowSource, setGlowSource] = useState<'artwork' | 'brand'>('artwork');
   const [widthIdx, setWidthIdx] = useState(0);
   const [open, setOpen] = useState(false);
 
@@ -218,23 +216,27 @@ export function ResultsLabSection({
       return { ...t, [n.key]: Math.min(n.max, Math.max(n.min, v)) };
     });
 
-  const sample = 150;
+  const sample = 104;
+  const sampleSet = RESULTS_SETS[0].entries;
   return (
     <Section title="Round Results · vinyl (Checkpoint C)">
       <Text style={styles.note}>
         Prototype of the completed-round Results screen. Open the full-screen preview to review it as it would
-        appear in the app (the back arrow closes it). Settings below apply to the preview.
+        appear in the app (the back arrow closes it). All records start collapsed; any number can be open at
+        once. Settings below apply to the preview.
       </Text>
 
       <View style={styles.samples}>
-        <View style={styles.sample}>
-          <VinylRecord size={sample} artwork={COVERS[0]} {...tuning} />
-          <Text style={styles.sampleCap}>Artwork</Text>
-        </View>
-        <View style={styles.sample}>
-          <VinylRecord size={sample} artwork={null} {...tuning} />
-          <Text style={styles.sampleCap}>Missing artwork</Text>
-        </View>
+        {[sampleSet[0], sampleSet[1], sampleSet[2], sampleSet[3], sampleSet[4], sampleSet[5], sampleSet[6]]
+          .filter(Boolean)
+          .map((e) => (
+            <View key={e.id} style={styles.sample}>
+              <VinylRecord size={sample} artwork={e.artwork} {...tuning} glowSource={glowSource} />
+              <Text style={styles.sampleCap} numberOfLines={1}>
+                {e.title}
+              </Text>
+            </View>
+          ))}
       </View>
 
       <Pressable onPress={() => setOpen(true)} style={styles.openBtn} accessibilityRole="button">
@@ -244,13 +246,11 @@ export function ResultsLabSection({
 
       <Text style={styles.cap}>Data</Text>
       <Segmented options={RESULTS_SETS.map((s) => s.label)} value={setIdx} onChange={setSetIdx} />
-      <Text style={styles.cap}>Default state</Text>
-      <Segmented options={['All collapsed', '1st expanded']} value={firstExpanded ? 1 : 0} onChange={(i) => setFirstExpanded(i === 1)} />
-      <Text style={styles.cap}>Expansion</Text>
+      <Text style={styles.cap}>Glow colour</Text>
       <Segmented
-        options={['One at a time', 'Several open']}
-        value={expandMode === 'single' ? 0 : 1}
-        onChange={(i) => setExpandMode(i === 0 ? 'single' : 'multiple')}
+        options={['From artwork', 'Riff purple']}
+        value={glowSource === 'artwork' ? 0 : 1}
+        onChange={(i) => setGlowSource(i === 0 ? 'artwork' : 'brand')}
       />
       <Text style={styles.cap}>Preview width</Text>
       <Segmented options={WIDTHS.map((w) => w.label)} value={widthIdx} onChange={setWidthIdx} />
@@ -278,8 +278,7 @@ export function ResultsLabSection({
             cfg={{
               set: RESULTS_SETS[setIdx],
               tuning,
-              expandMode,
-              firstExpanded,
+              glowSource,
               width: WIDTHS[widthIdx].w,
             }}
             onClose={() => setOpen(false)}
@@ -293,9 +292,9 @@ export function ResultsLabSection({
 const styles = StyleSheet.create({
   note: { fontSize: 13, color: colors.textSecondary, lineHeight: 18, marginHorizontal: 20, marginBottom: 10 },
   cap: { fontSize: 12, fontWeight: '700', color: colors.textSecondary, marginHorizontal: 20, marginTop: 10, marginBottom: 4 },
-  samples: { flexDirection: 'row', justifyContent: 'space-evenly', marginVertical: 8 },
-  sample: { alignItems: 'center' },
-  sampleCap: { fontSize: 12, color: colors.textSecondary, marginTop: -4 },
+  samples: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 8 },
+  sample: { alignItems: 'center', width: 124, marginBottom: 6 },
+  sampleCap: { fontSize: 11, color: colors.textSecondary, marginTop: -6, maxWidth: 116 },
   openBtn: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -29,6 +29,16 @@ export interface ResultsMockSet {
   noPreview: string[];
 }
 
+// Dev-only covers in distinct colours, for the artwork-derived glow.
+const ART = {
+  orange: require('../../assets/dev/design-lab/art-orange.jpg'),
+  blue: require('../../assets/dev/design-lab/art-blue.jpg'),
+  green: require('../../assets/dev/design-lab/art-green.jpg'),
+  red: require('../../assets/dev/design-lab/art-red.jpg'),
+  accent: require('../../assets/dev/design-lab/art-accent.jpg'),
+  mono: require('../../assets/dev/design-lab/art-mono.jpg'),
+};
+
 const photo = (i: number) => MEMBERS[i % MEMBERS.length].photo ?? null;
 
 /**
@@ -57,6 +67,16 @@ function build(raw: RawResult[]): VinylResultEntry[] {
     winnerLabel: r.rank === 1 ? label : null,
   }));
 }
+
+const COLOURS: RawResult[] = [
+  { id: 'c1', title: 'Golden Hour', artist: 'Sunset Club', user: 'kristine', points: 11, rank: 1, cover: ART.orange, photo: photo(0) },
+  { id: 'c2', title: 'Low Tide', artist: 'The Blue Rooms', user: 'RayMusic', points: 9, rank: 2, cover: ART.blue, photo: photo(1) },
+  { id: 'c3', title: 'Evergreen', artist: 'Moss & Fern', user: 'Nikki', points: 7, rank: 3, cover: ART.green, photo: photo(3) },
+  { id: 'c4', title: 'Red Light', artist: 'Signal', user: 'Charlie', points: 6, rank: 4, cover: ART.red, photo: photo(4), me: true },
+  { id: 'c5', title: 'Mono (Red Accent)', artist: 'Contrast', user: 'jules', points: 4, rank: 5, cover: ART.accent, photo: photo(5) },
+  { id: 'c6', title: 'Greyscale', artist: 'No Colour', user: 'Mo', points: 2, rank: 6, cover: ART.mono, photo: photo(6) },
+  { id: 'c7', title: 'No Artwork', artist: 'Unknown', user: 'Priya', points: 1, rank: 7, cover: null, photo: null },
+];
 
 const EXAMPLE: RawResult[] = [
   { id: 'e1', title: 'Bye Bye Bye', artist: '*NSYNC', user: 'kristine', points: 9, rank: 1, cover: COVERS[0], photo: photo(0) },
@@ -124,6 +144,16 @@ const LARGE: RawResult[] = SONGS.map(([title, artist], i) => {
 });
 
 export const RESULTS_SETS: ResultsMockSet[] = [
+  {
+    key: 'colours',
+    label: 'Colours',
+    roundNumber: 2,
+    theme: 'Colour your world',
+    entries: build(COLOURS),
+    nonSubmitters: [{ id: 'ns0', username: 'Jordan' }],
+    liked: ['c1', 'c4'],
+    noPreview: [],
+  },
   {
     key: 'example',
     label: 'Example',

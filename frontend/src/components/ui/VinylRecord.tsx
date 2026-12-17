@@ -1,14 +1,17 @@
-import React, { memo, useId, useState } from 'react';
+import React, { memo, useEffect, useId, useState } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, RadialGradient, Stop } from 'react-native-svg';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { colors } from '../../theme/colors';
+import { useArtworkColor } from '../../utils/artworkColor';
 
 /**
  * A black vinyl record with the song's own artwork as the circular centre
- * label and a soft Riff-purple glow around its circumference.
+ * label and a soft glow around its circumference, coloured from the artwork
+ * (Riff purple when the art is monochrome or missing).
  *
  * Rendering: one SVG for glow + disc + grooves + highlight (vector circles,
  * no blur, no box-shadow, no raster texture), one cached expo-image for the
@@ -41,12 +44,28 @@ export interface VinylRecordProps extends Partial<VinylTuning> {
   size: number;
   /** Album artwork: URL or local asset. Missing/failed → Riff fallback label. */
   artwork?: string | number | null;
+  /**
+   * Glow colour source. 'artwork' (default): the artwork's dominant
+   * meaningful colour, falling back to Riff purple for monochrome/missing
+   * art. 'brand': always Riff purple.
+   */
+  glowSource?: 'artwork' | 'brand';
   style?: StyleProp<ViewStyle>;
 }
 
-// Existing Riff purple gradient values (used by the branded/vinyl covers).
-const GLOW_INNER = colors.accent; // #7C3AED
-const GLOW_OUTER = '#A78BFA';
+// Fallback: existing Riff purple gradient values.
+const BRAND_INNER = colors.accent; // #7C3AED
+const BRAND_OUTER = '#A78BFA';
+
+/** Lighter companion for the outer fade: the colour mixed 45% toward white. */
+function lighten(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (v: number) => Math.round(v + (255 - v) * 0.45);
+  const r = mix((n >> 16) & 255);
+  const g = mix((n >> 8) & 255);
+  const b = mix(n & 255);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
 
 /** Extra space the glow needs on each side of the disc, in points. */
 export function vinylGlowPad(size: number, glowSpread = VINYL_DEFAULTS.glowSpread) {
@@ -60,9 +79,22 @@ function VinylRecord({
   glowOpacity = VINYL_DEFAULTS.glowOpacity,
   glowSpread = VINYL_DEFAULTS.glowSpread,
   grooves = VINYL_DEFAULTS.grooves,
+  glowSource = 'artwork',
   style,
 }: VinylRecordProps) {
   const [failed, setFailed] = useState(false);
+  const reduceMotion = useReducedMotion();
+  // undefined while the colour is being read: hold the glow back, then fade
+  // it in, so it never flashes purple before turning (say) orange.
+  const art = useArtworkColor(artwork, glowSource === 'artwork');
+  const glowInner = art ? art : BRAND_INNER;
+  const glowOuter = art ? lighten(art) : BRAND_OUTER;
+  const glowReady = art !== undefined;
+  const glowOpacityAnim = useSharedValue(glowReady ? 1 : 0);
+  useEffect(() => {
+    glowOpacityAnim.value = glowReady ? withTiming(1, { duration: reduceMotion ? 0 : 280 }) : 0;
+  }, [glowReady, reduceMotion, glowOpacityAnim]);
+  const glowStyle = useAnimatedStyle(() => ({ opacity: glowOpacityAnim.value }));
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const ids = { glow: `vg${uid}`, disc: `vd${uid}`, sheen: `vs${uid}` };
   const R = size / 2;
@@ -90,18 +122,27 @@ function VinylRecord({
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <Svg width={box} height={box}>
+      {glowOpacity > 0 && (
+        <Animated.View style={[StyleSheet.absoluteFill, glowStyle]}>
+          <Svg width={box} height={box}>
+            <Defs>
+              {/* Glow: transparent until just inside the edge (hidden by the
+                  disc), peaks at the circumference, fades to nothing. Purely
+                  radial, so it can never show a rectangular boundary. */}
+              <RadialGradient id={ids.glow} cx={c} cy={c} r={glowR} gradientUnits="userSpaceOnUse">
+                <Stop offset={0} stopColor={glowInner} stopOpacity={0} />
+                <Stop offset={edge * 0.9} stopColor={glowInner} stopOpacity={0} />
+                <Stop offset={edge} stopColor={glowInner} stopOpacity={glowOpacity} />
+                <Stop offset={edge + (1 - edge) * 0.4} stopColor={glowOuter} stopOpacity={glowOpacity * 0.45} />
+                <Stop offset={1} stopColor={glowOuter} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Circle cx={c} cy={c} r={glowR} fill={`url(#${ids.glow})`} />
+          </Svg>
+        </Animated.View>
+      )}
+      <Svg width={box} height={box} style={StyleSheet.absoluteFill}>
         <Defs>
-          {/* Glow: transparent until just inside the edge (hidden by the
-              disc), peaks at the circumference, fades to nothing. Purely
-              radial, so it can never show a rectangular boundary. */}
-          <RadialGradient id={ids.glow} cx={c} cy={c} r={glowR} gradientUnits="userSpaceOnUse">
-            <Stop offset={0} stopColor={GLOW_INNER} stopOpacity={0} />
-            <Stop offset={edge * 0.9} stopColor={GLOW_INNER} stopOpacity={0} />
-            <Stop offset={edge} stopColor={GLOW_INNER} stopOpacity={glowOpacity} />
-            <Stop offset={edge + (1 - edge) * 0.4} stopColor={GLOW_OUTER} stopOpacity={glowOpacity * 0.45} />
-            <Stop offset={1} stopColor={GLOW_OUTER} stopOpacity={0} />
-          </RadialGradient>
           {/* Disc body: near-black with a faint lift toward the middle. */}
           <RadialGradient id={ids.disc} cx={c} cy={c} r={R} gradientUnits="userSpaceOnUse">
             <Stop offset={0} stopColor="#1C1C21" />
@@ -118,7 +159,6 @@ function VinylRecord({
             <Stop offset={0.88} stopColor="#FFFFFF" stopOpacity={0} />
           </SvgLinearGradient>
         </Defs>
-        {glowOpacity > 0 && <Circle cx={c} cy={c} r={glowR} fill={`url(#${ids.glow})`} />}
         <Circle cx={c} cy={c} r={R} fill={`url(#${ids.disc})`} />
         {rings.map((r, i) => (
           <Circle
