@@ -7,6 +7,7 @@ import {
   View,
   type LayoutChangeEvent,
   type ScrollViewProps,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -42,7 +43,11 @@ export interface VinylResultEntry {
   artwork?: string | number | null;
   submitter: { id: string; username: string; photo?: string | number | null };
   isMe: boolean;
-  /** Existing winner designation for this entry (e.g. 'ROUND WINNER', 'TIE · 2 WINNERS'). */
+  /**
+   * Set for winners (rank 1): the existing designation ('ROUND WINNER' or
+   * 'TIE · N WINNERS'). Used only to mark winners and ties — rendered as
+   * 🎉 / "Tied for 1st", never as a badge.
+   */
   winnerLabel?: string | null;
 }
 
@@ -62,51 +67,47 @@ export interface VinylLayoutTuning extends VinylTuning {
   expandedSize: number;
   /** Animation time multiplier (1 = default). */
   animSlowdown: number;
-  /** Status-bar blur strength and fade distance (pt). */
+  /** Status-bar blur strength, fade distance (pt) and white wash (0–1). */
   blurIntensity: number;
   blurFade: number;
+  blurWhite: number;
+  /** Minimum clear space between a record's visible glow and its rank text (pt). */
+  textGap: number;
 }
 
 export const VINYL_LAYOUT_DEFAULTS: VinylLayoutTuning = {
   ...VINYL_DEFAULTS,
-  minSize: 0.44,
-  maxSize: 0.64,
+  minSize: 0.4,
+  maxSize: 0.72,
   winnerSize: 0.74,
-  offMin: 0.04,
-  offMax: 0.42,
-  spacing: 18,
+  offMin: 0.02,
+  offMax: 0.48,
+  spacing: 16,
   expandedSize: 0.36,
   animSlowdown: 1,
-  blurIntensity: 24,
+  blurIntensity: 18,
   blurFade: 18,
+  blurWhite: 0.72,
+  textGap: 18,
 };
 
 /**
  * Deterministic collapsed compositions. Non-winners cycle through seven
- * variations (size within min–max, how much is cropped by the edge, extra
- * vertical air, where rank/points sit). Seven is odd and sides alternate,
- * so the side+variation pairing only repeats every 14 records.
+ * silhouettes: half-visible giants, two-thirds-visible records, small almost
+ * whole ones — with different vertical air and rank heights. Seven is odd
+ * and sides alternate, so a side+silhouette pair only repeats every 14.
+ * `crop` maps into offMin–offMax (0.48 ≈ half the record off-screen).
  */
 const VARIANTS: readonly { size: number; crop: number; gap: number; align: 'start' | 'center' | 'end' }[] = [
-  { size: 0.25, crop: 0.85, gap: 4, align: 'center' }, // smaller, well cropped
-  { size: 0.6, crop: 0.15, gap: 16, align: 'start' }, // moderate, mostly visible
-  { size: 0.95, crop: 0.55, gap: 0, align: 'end' }, // large
-  { size: 0.1, crop: 0.3, gap: 12, align: 'center' }, // small
-  { size: 0.75, crop: 1.0, gap: 4, align: 'start' }, // large, deeply cropped
-  { size: 0.4, crop: 0.0, gap: 18, align: 'end' }, // medium, almost whole
-  { size: 0.65, crop: 0.65, gap: 8, align: 'center' },
+  { size: 0.3, crop: 1.0, gap: 6, align: 'center' }, // medium, about half visible
+  { size: 0.05, crop: 0.05, gap: 26, align: 'start' }, // small, almost whole
+  { size: 1.0, crop: 0.7, gap: 2, align: 'end' }, // large, ~two-thirds visible
+  { size: 0.5, crop: 0.3, gap: 18, align: 'center' }, // mid, mostly visible
+  { size: 0.85, crop: 0.96, gap: 10, align: 'start' }, // large, about half visible
+  { size: 0.15, crop: 0.0, gap: 30, align: 'end' }, // small, whole
+  { size: 0.7, crop: 0.6, gap: 4, align: 'center' }, // large-ish, ~70% visible
 ];
 const WINNER_CROP = 0.2;
-
-export function collapsedComposition(index: number, isWinner: boolean, W: number, t: VinylLayoutTuning) {
-  const left = index % 2 === 0;
-  if (isWinner) {
-    return { D: Math.round(W * t.winnerSize), off: WINNER_CROP, gap: 10, align: 'center' as const, left };
-  }
-  const v = VARIANTS[(index + VARIANTS.length - 1) % VARIANTS.length];
-  const D = Math.round(W * (t.minSize + (t.maxSize - t.minSize) * v.size));
-  return { D, off: t.offMin + (t.offMax - t.offMin) * v.crop, gap: v.gap, align: v.align, left };
-}
 
 export interface VinylResultSlots {
   /** The existing like button for this song. */
@@ -126,6 +127,38 @@ const PAD_V = 14;
 const INFO_GAP = 14;
 const MIN_SIDE_INFO = 172; // narrower than this → info drops below the record
 const DURATION = 340; // ms at animSlowdown 1 (motion.duration.base is 240)
+
+/** Rank/points column width the composition must leave free (pt). */
+const RANK_COL = { winner: 120, other: 100 };
+
+export function collapsedComposition(index: number, isWinner: boolean, W: number, t: VinylLayoutTuning) {
+  const left = index % 2 === 0;
+  let D: number;
+  let off: number;
+  let gap: number;
+  let align: 'start' | 'center' | 'end';
+  if (isWinner) {
+    D = Math.round(W * t.winnerSize);
+    off = WINNER_CROP;
+    gap = 12;
+    align = 'center';
+  } else {
+    const v = VARIANTS[(index + VARIANTS.length - 1) % VARIANTS.length];
+    D = Math.round(W * (t.minSize + (t.maxSize - t.minSize) * v.size));
+    off = t.offMin + (t.offMax - t.offMin) * v.crop;
+    gap = v.gap;
+    align = v.align;
+  }
+  // Keep the rank column clear of the *visible glow*: if the record plus
+  // glow leaves too little room, slide the record further off-screen
+  // (never shrink the typography). Never more than half off-screen.
+  const pad = vinylGlowPad(D, t.glowSpread);
+  const need = isWinner ? RANK_COL.winner : RANK_COL.other;
+  const avail = W - D * (1 - off) - pad - t.textGap - GUTTER;
+  if (avail < need) off = Math.min(0.5, off + (need - avail) / D);
+  const textLeft = D * (1 - off) + pad + t.textGap; // from the record's screen edge
+  return { D, off, gap, align, left, textLeft };
+}
 
 /* ------------------------------------------------------------------ */
 /* Header (completed rounds)                                            */
@@ -159,17 +192,17 @@ export function ResultsHeader({
         <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
       </Pressable>
       <View style={styles.headerText}>
-        <Text style={styles.roundTitle} numberOfLines={1} accessibilityRole="header">
+        <Text style={styles.roundTitle} accessibilityRole="header">
           Round {roundNumber}
         </Text>
         {!!theme && (
-          <Text style={styles.roundTheme} numberOfLines={2}>
+          <Text style={styles.roundTheme}>
             {theme}
           </Text>
         )}
       </View>
       <GlassSurface radius={999} tint="light" shadow="sm" style={styles.statusPill} contentStyle={styles.statusPillInner}>
-        <Text style={styles.statusText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+        <Text style={styles.statusText} maxFontSizeMultiplier={1.3}>
           {statusLabel.toUpperCase()}
         </Text>
       </GlassSurface>
@@ -206,7 +239,9 @@ const VinylResultRow = memo(function VinylResultRow({
   onReport,
 }: RowProps) {
   const reduceMotion = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
   const isWinner = !!entry.winnerLabel;
+  const isTie = !!entry.winnerLabel && entry.winnerLabel.startsWith('TIE');
 
   // Collapsed geometry: this record's own deterministic composition.
   const comp = collapsedComposition(index, isWinner, W, t);
@@ -214,17 +249,21 @@ const VinylResultRow = memo(function VinylResultRow({
   const pad = vinylGlowPad(D, t.glowSpread);
   const box = D + pad * 2;
   const off = D * comp.off;
-  const Hc = D + t.spacing + comp.gap;
+  // Collapsed rank text sits clear of the glow; its height can grow with
+  // accessibility text sizes, and the row grows with it.
+  const collapsedTextW = Math.max(80, W - comp.textLeft - GUTTER);
+  const [textH, setTextH] = useState(0);
+  const Hc = Math.max(D + t.spacing + comp.gap, textH + t.spacing + 16);
   const cxC = left ? D / 2 - off : W - D / 2 + off;
   const cyC = Hc / 2;
-  const collapsedTextW = Math.max(90, W - (D - off) - 14 - GUTTER);
   const textInset = D * 0.16;
 
   // Expanded geometry: one consistent size and layout for every record.
   const De = Math.round(W * t.expandedSize);
   const s = De / D;
   const sideInfoW = W - GUTTER * 2 - De - INFO_GAP;
-  const stacked = sideInfoW < MIN_SIDE_INFO;
+  // Details drop below the record on narrow screens or large text sizes.
+  const stacked = sideInfoW < MIN_SIDE_INFO * Math.max(1, fontScale) || fontScale > 1.35;
   const infoW = stacked ? W - GUTTER * 2 : sideInfoW;
   const cxE = left ? GUTTER + De / 2 : W - GUTTER - De / 2;
   const cyE = PAD_V + De / 2;
@@ -263,9 +302,9 @@ const VinylResultRow = memo(function VinylResultRow({
   }, [entry.id, onToggle]);
 
   const ordinal = getOrdinalSuffix(entry.rank);
-  const a11y = `${ordinal} place, ${entry.title} by ${entry.artist}, ${entry.points} points${
-    entry.winnerLabel ? `, ${entry.winnerLabel.toLowerCase()}` : ''
-  }`;
+  const a11y = `${isTie ? `Tied for ${ordinal}` : `${ordinal} place`}${isWinner ? ', winner' : ''}, ${entry.title} by ${
+    entry.artist
+  }, ${entry.points} points`;
 
   return (
     <Animated.View style={[{ width: W }, rowStyle]}>
@@ -301,7 +340,7 @@ const VinylResultRow = memo(function VinylResultRow({
           {
             width: collapsedTextW,
             height: Hc,
-            [left ? 'right' : 'left']: GUTTER,
+            [left ? 'left' : 'right']: comp.textLeft,
             alignItems: left ? 'flex-start' : 'flex-end',
             justifyContent: comp.align === 'start' ? 'flex-start' : comp.align === 'end' ? 'flex-end' : 'center',
             paddingTop: comp.align === 'start' ? textInset : 0,
@@ -313,21 +352,19 @@ const VinylResultRow = memo(function VinylResultRow({
         accessibilityElementsHidden={expanded}
         importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}
       >
-        <Pressable onPress={toggle} accessible={false} style={{ alignItems: left ? 'flex-start' : 'flex-end' }}>
-          {isWinner && (
-            <View style={styles.winnerRow}>
-              <Ionicons name={entry.winnerLabel!.startsWith('TIE') ? 'ribbon' : 'trophy'} size={13} color={colors.accent} />
-              <Text style={styles.winnerLabel} numberOfLines={1}>
-                {entry.winnerLabel}
-              </Text>
-            </View>
-          )}
-          <Text style={[styles.rankBig, isWinner && styles.rankBigWinner]} maxFontSizeMultiplier={1.3}>
-            {ordinal}
+        <Pressable
+          onPress={toggle}
+          accessible={false}
+          onLayout={(e: LayoutChangeEvent) => setTextH(Math.ceil(e.nativeEvent.layout.height))}
+          style={{ alignItems: left ? 'flex-start' : 'flex-end' }}
+        >
+          <Text style={[styles.rankBig, isWinner && styles.rankBigWinner, { textAlign: left ? 'left' : 'right' }]}>
+            {isWinner ? `🎉 ${ordinal}` : ordinal}
           </Text>
-          <Text style={styles.pointsSmall} maxFontSizeMultiplier={1.4}>
+          <Text style={[styles.pointsSmall, { textAlign: left ? 'left' : 'right' }]}>
             {entry.points} {entry.points === 1 ? 'pt' : 'pts'}
           </Text>
+          {isTie && <Text style={[styles.tieNote, { textAlign: left ? 'left' : 'right' }]}>Tied for {ordinal}</Text>}
           {entry.isMe && <Text style={styles.youTag}>YOU</Text>}
         </Pressable>
       </Animated.View>
@@ -340,21 +377,11 @@ const VinylResultRow = memo(function VinylResultRow({
         importantForAccessibility={expanded ? 'auto' : 'no-hide-descendants'}
       >
         <View onLayout={(e: LayoutChangeEvent) => setInfoH(Math.ceil(e.nativeEvent.layout.height))}>
-          {isWinner && (
-            <View style={styles.winnerRow}>
-              <Ionicons name={entry.winnerLabel!.startsWith('TIE') ? 'ribbon' : 'trophy'} size={12} color={colors.accent} />
-              <Text style={styles.winnerLabel} numberOfLines={1}>
-                {entry.winnerLabel}
-              </Text>
-            </View>
-          )}
-          <Text style={styles.place}>{ordinal} place</Text>
-          <Text style={styles.title} numberOfLines={3}>
-            {entry.title}
+          <Text style={styles.place}>
+            {isTie ? `🎉 Tied for ${ordinal}` : isWinner ? `🎉 ${ordinal} place` : `${ordinal} place`}
           </Text>
-          <Text style={styles.artist} numberOfLines={2}>
-            {entry.artist}
-          </Text>
+          <Text style={styles.title}>{entry.title}</Text>
+          <Text style={styles.artist}>{entry.artist}</Text>
 
           <Text style={styles.caption}>SUBMITTED BY</Text>
           <Pressable
@@ -376,14 +403,14 @@ const VinylResultRow = memo(function VinylResultRow({
                 <Ionicons name="person" size={13} color={colors.textTertiary} />
               )}
             </View>
-            <Text style={styles.username} numberOfLines={1}>
+            <Text style={styles.username}>
               {entry.submitter.username}
             </Text>
             {entry.isMe && <Text style={styles.youTagInline}>YOU</Text>}
           </Pressable>
 
           <View style={styles.pointsRow}>
-            <Text style={styles.points} maxFontSizeMultiplier={1.3}>
+            <Text style={styles.points}>
               {entry.points}
             </Text>
             <Text style={styles.pointsUnit}>{entry.points === 1 ? 'PT' : 'PTS'}</Text>
@@ -519,7 +546,7 @@ export function VinylResultsList({
         </View>
         {footer}
       </ScrollView>
-      <TopSafeAreaBlur topInset={topInset} intensity={t.blurIntensity} fade={t.blurFade} />
+      <TopSafeAreaBlur topInset={topInset} intensity={t.blurIntensity} fade={t.blurFade} whiteness={t.blurWhite} />
     </View>
   );
 }
@@ -536,7 +563,7 @@ export function ResultsNoSubmission({ members }: { members: readonly { id: strin
       <Text style={styles.caption}>NO SUBMISSION</Text>
       {members.map((m) => (
         <View key={m.id} style={styles.noSubRow}>
-          <Text style={styles.noSubName} numberOfLines={1}>
+          <Text style={styles.noSubName}>
             {m.username} <Text style={styles.noSubMeta}>(no submission)</Text>
           </Text>
           <Text style={styles.noSubPts}>0 pts</Text>
@@ -590,10 +617,9 @@ const styles = StyleSheet.create({
 
   record: { position: 'absolute' },
   collapsedText: { position: 'absolute', top: 0, justifyContent: 'center' },
-  winnerRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
-  winnerLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7, color: colors.accent },
   rankBig: { fontSize: 34, fontWeight: '800', letterSpacing: -1, color: colors.textPrimary },
   rankBigWinner: { fontSize: 40 },
+  tieNote: { marginTop: 4, fontSize: 13, fontWeight: '600', color: colors.textSecondary },
   pointsSmall: { fontSize: 15, fontWeight: '600', color: colors.textSecondary, marginTop: -2 },
   youTag: { marginTop: 6, fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: colors.accent },
 

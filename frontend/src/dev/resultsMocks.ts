@@ -110,6 +110,31 @@ const EDGE: RawResult[] = [
   { id: 'x5', title: 'Zero Points', artist: 'Nobody Voted', user: 'Lee', points: 0, rank: 5, cover: COVERS[1], photo: photo(9) },
 ];
 
+const LONG_TEXT: RawResult[] = [
+  {
+    id: 'lt1',
+    title: 'Everything I Ever Wanted to Say But Never Did Because the Moment Kept Passing Me By on the Way Home (Live at the Royal Albert Hall, 1997 Deluxe Anniversary Edition)',
+    artist: 'The Extraordinarily Long-Named Philharmonic Orchestra & Choir featuring Several Very Special Guest Vocalists',
+    user: 'thisusernamehasnospacesatallanditkeepsgoingandgoing2026',
+    points: 10,
+    rank: 1,
+    cover: COVERS[2],
+    photo: photo(2),
+  },
+  {
+    id: 'lt2',
+    title: 'Supercalifragilisticexpialidocious_Extended_Instrumental_Version',
+    artist: 'Mary-Poppins-Soundtrack-Ensemble-Without-Any-Spaces',
+    user: 'Charlie',
+    points: 10,
+    rank: 1,
+    cover: ART.orange,
+    photo: null,
+    me: true,
+  },
+  { id: 'lt3', title: 'Short', artist: 'Brief', user: 'Al', points: 0, rank: 3, cover: null, photo: photo(4) },
+];
+
 const NAMES = ['kristine', 'RayMusic', 'Nikki', 'Charlie', 'jules', 'Mo', 'Priya', 'Dev', 'Ana', 'Theo', 'Kai', 'Rosa', 'Ben', 'Iris'];
 const SONGS: [string, string][] = [
   ['Bye Bye Bye', '*NSYNC'],
@@ -186,6 +211,17 @@ export const RESULTS_SETS: ResultsMockSet[] = [
     ],
     liked: [],
     noPreview: ['x4'],
+  },
+  {
+    key: 'longtext',
+    label: 'Long text',
+    roundNumber: 42,
+    theme:
+      'An extremely long round theme that just keeps going — songs you would play at the end of a very long night when everyone has gone home and only the people who really care about music are left, arguing about the best B-sides',
+    entries: build(LONG_TEXT),
+    nonSubmitters: [{ id: 'ns9', username: 'anotherusernamewithoutanyspacesthatisreallyquitelong' }],
+    liked: ['lt2'],
+    noPreview: ['lt1'],
   },
   {
     key: 'large',
